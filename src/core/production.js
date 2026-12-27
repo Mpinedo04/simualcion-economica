@@ -156,7 +156,12 @@ export function stepEnterpriseAndRD(world, system, policy, event, rng) {
           lastRd: 0,
           lossQuarters: 0,
           striking: false,
-          alive: true
+          alive: true,
+          createdQuarter: world.quarter,
+          bankruptQuarter: null,
+          slotAngle: rng.next() * Math.PI * 2,
+          slotRadius: 0.30 + rng.next() * 0.58,
+          revenueHistory: []
         });
         healthiestBank.corporateLoans += startupLoan;
         healthiestBank.deposits += startupLoan;

@@ -5,17 +5,20 @@ import { generateQuarterEvent } from '../core/events.js';
 import { stepQuarter, createWorldSnapshot, createDeepInspection } from '../core/simulator.js';
 import { applyGovernorAction } from '../core/politics.js';
 import { runExperiment } from '../core/experiment.js';
+import { runViabilityMatrix, VIABILITY_REGIMES } from '../core/viability.js';
 
 let config = null;
-let worlds = new Map();       // systemId -> world
-let histories = new Map();    // systemId -> array of compact quarterly rows
+let worlds = new Map();
+let histories = new Map();
 let quarter = 0;
 let playing = false;
-let speed = 4;                // quarters per second: 1, 4, 12, 50
+let speed = 4;
 let timer = null;
 let focusedSystemId = 'free-market';
-let pendingLabShock = null;   // { type, severity, remainingQuarters }
+let pendingLabShock = null;
+let scheduledCrisis = null;
 let batchAbort = null;
+let viabilityAbort = null;
 
 function initWorlds(nextConfig) {
   stopTimer();
@@ -23,6 +26,9 @@ function initWorlds(nextConfig) {
   config = nextConfig;
   quarter = 0;
   pendingLabShock = null;
+  scheduledCrisis = (nextConfig && nextConfig.scheduledCrisis && nextConfig.scheduledCrisis.type !== 'none')
+    ? { ...nextConfig.scheduledCrisis }
+    : null;
   worlds.clear();
   histories.clear();
 
@@ -45,7 +51,6 @@ function initWorlds(nextConfig) {
     }
     worlds.set(system.id, w);
     histories.set(system.id, []);
-    // Run initial quarter 0->1 immediately so charts & map start populated with real data
     const ev0 = generateQuarterEvent(((config.seed || 20261104) + 9176) >>> 0, 0, w.profile.climateRisk, null);
     const row = stepQuarter(w, system, ev0, config);
     histories.get(system.id).push(compactRow(row));
@@ -80,6 +85,7 @@ function compactRow(row) {
     employment: row.employment,
     unemployment: row.unemployment,
     automationRate: row.automationRate,
+    cleanShare: row.cleanShare,
     giniIncome: row.giniIncome,
     giniWealth: row.giniWealth,
     rentBurden: row.rentBurden,
@@ -87,7 +93,12 @@ function compactRow(row) {
     inflation: row.inflation,
     baseRate: row.baseRate,
     bankNplRatio: row.bankNplRatio,
+    bankEquityRatio: row.bankEquityRatio,
+    banksStressed: row.banksStressed,
     debtRatio: row.debtRatio,
+    publicArrears: row.publicArrears,
+    taxRevenue: row.taxRevenue,
+    fiscalSpending: row.fiscalSpending,
     tradeBalanceRatio: row.tradeBalanceRatio,
     fxRate: row.fxRate,
     socialCohesion: row.socialCohesion,
@@ -134,6 +145,12 @@ function tickOnce() {
     injected = { type: pendingLabShock.type, severity: pendingLabShock.severity };
     pendingLabShock.remainingQuarters -= 1;
     if (pendingLabShock.remainingQuarters <= 0) pendingLabShock = null;
+  } else if (scheduledCrisis && scheduledCrisis.type && scheduledCrisis.type !== 'none') {
+    const startQ = Number(scheduledCrisis.year || 4) * 4;
+    const dur = scheduledCrisis.type === 'technology' ? 2 : 6;
+    if (quarter >= startQ && quarter < startQ + dur) {
+      injected = { type: scheduledCrisis.type, severity: scheduledCrisis.severity ?? 0.75 };
+    }
   }
 
   const ev = generateQuarterEvent(((config.seed || 20261104) + 9176) >>> 0, quarter, climateRisk, injected);
@@ -144,7 +161,6 @@ function tickOnce() {
     const row = stepQuarter(w, sys, ev, config);
     const hist = histories.get(sysId);
     hist.push(compactRow(row));
-    // Keep last 400 quarters (100 years) in live memory
     if (hist.length > 400) hist.shift();
     snapshots.push(createWorldSnapshot(w, sys, row));
   }
@@ -176,8 +192,7 @@ function stopTimer() {
 function scheduleNextTick() {
   stopTimer();
   if (!playing) return;
-  // Adaptive delay based on target speed (quarters per second)
-  const delay = speed >= 50 ? 18 : speed >= 12 ? 80 : speed >= 4 ? 240 : 850;
+  const delay = speed >= 50 ? 20 : speed >= 12 ? 85 : speed >= 4 ? 250 : 850;
   timer = setTimeout(() => {
     if (!playing) return;
     const stepsPerFrame = speed >= 50 ? 2 : 1;
@@ -268,6 +283,26 @@ self.onmessage = async event => {
       }
       case 'CANCEL_BATCH':
         if (batchAbort) batchAbort.abort();
+        break;
+      case 'RUN_VIABILITY_MATRIX': {
+        if (viabilityAbort) viabilityAbort.abort();
+        viabilityAbort = new AbortController();
+        const activeSystems = SYSTEMS.filter(s => !msg.selected || msg.selected.includes(s.id));
+        const result = await runViabilityMatrix({
+          systems: activeSystems,
+          regimes: VIABILITY_REGIMES,
+          years: Number(msg.years) || 15,
+          population: Number(msg.population) || 400,
+          firms: Number(msg.firms) || 30,
+          seed: Number(msg.seed) || 20261104,
+          signal: viabilityAbort.signal,
+          onProgress: progress => postMessage({ type: 'VIABILITY_PROGRESS', progress })
+        });
+        postMessage({ type: 'VIABILITY_DONE', result });
+        break;
+      }
+      case 'CANCEL_VIABILITY_MATRIX':
+        if (viabilityAbort) viabilityAbort.abort();
         break;
     }
   } catch (error) {

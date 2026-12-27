@@ -343,6 +343,66 @@ export function createDeepInspection(world, system) {
     });
   }
 
+  // Visual scene packet for 2D Living City & 3D Orbital World (real agents!)
+  const visualFirms = world.companies
+    .filter(f => f.alive || (f.bankruptQuarter && world.quarter - f.bankruptQuarter <= 6))
+    .slice(0, 140)
+    .map(f => ({
+      id: f.id,
+      name: f.name,
+      sectorIndex: f.sectorIndex,
+      sector: SECTORS[f.sectorIndex].short,
+      sectorColor: SECTORS[f.sectorIndex].color,
+      regionIndex: f.region,
+      region: world.regions[f.region].short,
+      ownership: f.ownership,
+      slotAngle: f.slotAngle ?? ((f.id * 1.618) % (Math.PI * 2)),
+      slotRadius: f.slotRadius ?? 0.55,
+      capacity: f.capacity,
+      revenue: f.lastRevenue,
+      profit: f.lastProfit,
+      cash: f.cash,
+      loanDebt: f.loanDebt,
+      workers: f.workers,
+      targetWorkers: f.targetWorkers,
+      automation: f.automation * 100,
+      alive: f.alive,
+      bankruptQuarter: f.bankruptQuarter || null,
+      striking: f.striking,
+      ageQuarters: Math.max(0, world.quarter - (f.createdQuarter || 0)),
+      revenueHistory: [...(f.revenueHistory || [])]
+    }));
+
+  const citStep = Math.max(1, Math.floor(world.households.length / 220));
+  const visualCitizens = [];
+  for (let i = 0; i < world.households.length && visualCitizens.length < 220; i += citStep) {
+    const h = world.households[i];
+    visualCitizens.push({
+      id: h.id,
+      regionIndex: h.region,
+      region: world.regions[h.region].short,
+      age: h.age,
+      status: h.status,
+      employerId: h.employerId,
+      sectorIndex: h.sectorIndex,
+      housingType: h.housingType,
+      satisfaction: h.satisfaction * 100,
+      health: h.health * 100,
+      education: h.education * 100,
+      wage: h.wage,
+      grossIncome: h.grossIncome,
+      cash: h.cash,
+      debt: h.debt,
+      homeAngle: h.homeAngle ?? ((h.id * 2.399) % (Math.PI * 2)),
+      homeRadius: h.homeRadius ?? 0.55,
+      striking: h.striking,
+      biography: [...(h.biography || [])]
+    });
+  }
+
+  const lastRow = world._lastRow || {};
+  const smogLevel = clamp((Number(lastRow.emissions) || 0) / 8.5 * (1 - world.cleanShare * 0.55), 0, 1);
+
   return {
     systemId: system.id,
     chronicle: world.chronicle.slice(0, 45),
@@ -350,6 +410,42 @@ export function createDeepInspection(world, system) {
     banks: world.banks.map(b => ({ ...b })),
     firms,
     households,
+    visualScene: {
+      systemId: system.id,
+      quarter: world.quarter,
+      year: world.year,
+      qInYear: ((world.quarter - 1) % 4) + 1,
+      emissions: Number(lastRow.emissions) || 0,
+      cleanShare: world.cleanShare * 100,
+      smogLevel,
+      regions: world.regions.map(r => ({
+        index: r.index,
+        id: r.id,
+        name: r.name,
+        short: r.short,
+        x: r.x,
+        y: r.y,
+        isPort: r.isPort,
+        color: r.color,
+        population: r.population,
+        housingStock: Math.round(r.housingStock),
+        publicHousingStock: Math.round(r.publicHousingStock),
+        rentPrice: r.rentPrice,
+        homePrice: r.homePrice,
+        avgWage: r.avgWage,
+        unemployment: r.unemployment * 100,
+        unrest: r.unrest * 100,
+        waterStress: r.waterStress * 100,
+        activeFirms: r.activeFirms,
+        bankruptcies: r.bankruptcies,
+        tradeOut: [...r.tradeOut],
+        migrationOut: [...r.migrationOut]
+      })),
+      firms: visualFirms,
+      citizens: visualCitizens,
+      banks: world.banks.map(b => ({ name: b.name, stressed: b.stressed, reserveRatio: b.reserveRatio, npl: b.npl })),
+      external: { ...world.external }
+    },
     totals: {
       births: world.cumulativeBirths,
       deaths: world.cumulativeDeaths,

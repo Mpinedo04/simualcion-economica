@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { calculateInequality } from '../src/core/metrics.js';
 import { createWorld, cloneWorld, adaptWorldToSystem } from '../src/core/world.js';
 import { makeEventSchedule } from '../src/core/events.js';
-import { simulateOne, stepQuarter } from '../src/core/simulator.js';
+import { simulateOne, stepQuarter, createDeepInspection } from '../src/core/simulator.js';
 import { applyGovernorAction } from '../src/core/politics.js';
 import { runExperiment, resultToCsv, resultToReport } from '../src/core/experiment.js';
+import { VIABILITY_REGIMES, diagnoseWorldViability, runViabilityMatrix } from '../src/core/viability.js';
 import { SYSTEMS } from '../src/systems/catalog.js';
 import { ARCHETYPES } from '../src/systems/archetypes.js';
 
@@ -166,4 +167,49 @@ test('batch experiment runner, CSV, and TXT report exports work deterministicall
   assert.equal(csv.split('\n').length, 1 + 3 * 12);
   assert.ok(report.includes('Semillas de réplica: 731, 105460'));
   assert.ok(report.includes('Automatización emergente:'));
+});
+
+test('visualScene emits real firm coordinates, citizen biographies, home-work links, and smog', () => {
+  const world = adaptWorldToSystem(
+    createWorld({ population: 400, firms: 30, seed: 2026, archetypeId: 'mature-industrial' }),
+    SYSTEMS[0]
+  );
+  const events = makeEventSchedule(2026 + 9176, 16, 1.0, { type: 'none' });
+  for (let q = 0; q < events.length; q += 1) stepQuarter(world, SYSTEMS[0], events[q], BASE_CONFIG);
+  const insp = createDeepInspection(world, SYSTEMS[0]);
+  const vs = insp.visualScene;
+
+  assert.ok(vs && vs.regions.length === 5);
+  assert.ok(vs.firms.length >= 20, 'visualScene must include real firms');
+  assert.ok(vs.citizens.length >= 100, 'visualScene must include real citizens');
+  assert.ok(vs.smogLevel >= 0 && vs.smogLevel <= 1);
+  assert.ok(vs.firms.every(f => Number.isFinite(f.slotAngle) && Number.isFinite(f.slotRadius) && Array.isArray(f.revenueHistory)));
+  assert.ok(vs.citizens.some(c => c.employerId !== null && Array.isArray(c.biography) && c.biography.length >= 1));
+});
+
+test('Viability Lab diagnoses collapse vs viability accurately and computes paired 6x8 matrix', async () => {
+  assert.equal(VIABILITY_REGIMES.length, 8);
+  const failingDiag = diagnoseWorldViability({
+    debtRatio: 320, publicArrears: 500, bankNplRatio: 14, banksStressed: 2,
+    inflation: 16, fxRate: 0.65, wellbeing: 35, socialCohesion: 28, employment: 70,
+    essentialAccess: 60, rentBurden: 52, strikeRate: 22, unrest: 60, giniIncome: 0.55,
+    resources: 30, emissions: 8, cleanShare: 12, realGdp: 400, innovation: 20, companiesActive: 8, tradeBalanceRatio: -12
+  }, [], SYSTEMS[0]);
+  assert.equal(failingDiag.status, 'failing');
+  assert.ok(failingDiag.score < 38);
+  assert.ok(failingDiag.bottlenecks.length >= 1);
+
+  const matrix = await runViabilityMatrix({
+    systems: [SYSTEMS[0], SYSTEMS[1], SYSTEMS[2]],
+    regimes: VIABILITY_REGIMES.slice(0, 3),
+    years: 4,
+    population: 250,
+    firms: 20,
+    seed: 101
+  });
+  assert.equal(matrix.regimes.length, 3);
+  assert.equal(matrix.systems.length, 3);
+  const sampleKey = `${VIABILITY_REGIMES[0].id}::${SYSTEMS[0].id}`;
+  assert.ok(matrix.cells[sampleKey].diagnosis.score >= 0);
+  assert.ok(matrix.systemAverages[SYSTEMS[1].id].avgScore >= 0);
 });

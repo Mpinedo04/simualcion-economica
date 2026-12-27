@@ -1,6 +1,12 @@
 import { clamp } from './random.js';
 import { REGIONS } from '../systems/archetypes.js';
 
+function addBio(h, quarter, text) {
+  if (!h.biography) h.biography = [];
+  h.biography.unshift({ q: quarter, text });
+  if (h.biography.length > 8) h.biography.length = 8;
+}
+
 export function stepDemography(world, system, policy, rng) {
   const rules = system.rules;
   let births = 0;
@@ -45,6 +51,7 @@ export function stepDemography(world, system, policy, rng) {
       const familyBoost = Math.min(0.22, h.cash / 3000);
       h.education = clamp(0.32 + educationInvest * 0.42 + familyBoost + (rng.next() - 0.5) * 0.16, 0.18, 1.0);
       h.skill = clamp(0.55 + h.education * 0.68 + (rng.next() - 0.5) * 0.18, 0.45, 1.75);
+      addBio(h, world.quarter, `Completó estudios y entró al mercado laboral en ${REGIONS[h.region].short}.`);
       graduates += 1;
     } else if ((h.status === 'worker' || h.status === 'unemployed') && h.age >= 65) {
       if (h.employerId) {
@@ -55,6 +62,7 @@ export function stepDemography(world, system, policy, rng) {
       h.sectorIndex = -1;
       h.wage = 0;
       h.status = 'retired';
+      addBio(h, world.quarter, `Se jubiló a los ${h.age} años en ${REGIONS[h.region].short}.`);
       retirements += 1;
     }
 
@@ -117,6 +125,7 @@ export function stepDemography(world, system, policy, rng) {
           h.region = bestRegion;
           if (h.housingType === 'public' && rules.publicHousingTarget < 0.4) h.housingType = 'rent';
           world.regions[from].migrationOut[bestRegion] += 1;
+          addBio(h, world.quarter, `Se mudó de ${REGIONS[from].short} a ${REGIONS[bestRegion].short} buscando mejores oportunidades.`);
           internalMigrations += 1;
         }
       }
@@ -170,7 +179,10 @@ export function stepDemography(world, system, policy, rng) {
       satisfaction: 0.72,
       unemployedQuarters: 0,
       striking: false,
-      alive: true
+      alive: true,
+      homeAngle: rng.next() * Math.PI * 2,
+      homeRadius: 0.35 + rng.next() * 0.60,
+      biography: [{ q: world.quarter, text: `Nació en ${REGIONS[region].short}.` }]
     });
   }
 
@@ -226,7 +238,10 @@ export function stepDemography(world, system, policy, rng) {
         satisfaction: 0.68,
         unemployedQuarters: 0,
         striking: false,
-        alive: true
+        alive: true,
+        homeAngle: rng.next() * Math.PI * 2,
+        homeRadius: 0.35 + rng.next() * 0.60,
+        biography: [{ q: world.quarter, text: 'Inmigró desde el exterior atraído por oportunidades laborales.' }]
       });
       externalNetMigration += 1;
     }

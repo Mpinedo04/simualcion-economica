@@ -4,6 +4,13 @@ import { REGIONS } from '../systems/archetypes.js';
 
 export const HOURS_PER_QUARTER = 400; // 1600 h/year
 
+function pushBio(h, quarter, text) {
+  if (!h.biography) h.biography = [];
+  if (h.biography[0] && h.biography[0].text === text) return;
+  h.biography.unshift({ q: quarter, text });
+  if (h.biography.length > 8) h.biography.length = 8;
+}
+
 export function stepLaborMarket(world, system, policy, event, rng) {
   const rules = system.rules;
   const activeFirms = world.companies.filter(f => f.alive);
@@ -110,6 +117,7 @@ export function stepLaborMarket(world, system, policy, event, rng) {
         w.wage = 0;
         w.status = 'unemployed';
         firm.workers -= 1;
+        pushBio(w, world.quarter, `Perdió empleo en ${firm.name} por reajuste de plantilla.`);
         unemployedByRegion[w.region].push(w);
       }
     }
@@ -137,6 +145,7 @@ export function stepLaborMarket(world, system, policy, event, rng) {
         candidate.status = 'worker';
         candidate.unemployedQuarters = 0;
         firm.workers += 1;
+        pushBio(candidate, world.quarter, `Contratado/a en ${firm.name} (${SECTORS[firm.sectorIndex].short}).`);
         workersByFirm.get(firm.id).push(candidate);
         vacancies -= 1;
       }

@@ -113,7 +113,12 @@ export function createWorld(config = {}) {
       satisfaction: clamp(0.62 + (random.next() - 0.5) * 0.16, 0.2, 0.95),
       unemployedQuarters: 0,
       striking: false,
-      alive: true
+      alive: true,
+      homeAngle: random.next() * Math.PI * 2,
+      homeRadius: 0.35 + random.next() * 0.60,
+      biography: [
+        { q: 0, text: `Inicio en ${REGIONS[region].short} (${age} años, ${housingType === 'owned' ? 'casa propia' : housingType === 'mortgage' ? 'hipoteca' : 'alquiler'}).` }
+      ]
     });
   }
 
@@ -153,7 +158,12 @@ export function createWorld(config = {}) {
       lastRd: 0,
       lossQuarters: 0,
       striking: false,
-      alive: true
+      alive: true,
+      createdQuarter: 0,
+      bankruptQuarter: null,
+      slotAngle: random.next() * Math.PI * 2,
+      slotRadius: 0.30 + random.next() * 0.58,
+      revenueHistory: []
     });
   }
 
@@ -385,8 +395,8 @@ export function cloneWorld(world) {
   return {
     ...world,
     profile: { ...world.profile },
-    households: world.households.map(h => ({ ...h })),
-    companies: world.companies.map(c => ({ ...c })),
+    households: world.households.map(h => ({ ...h, biography: (h.biography || []).map(b => ({ ...b })) })),
+    companies: world.companies.map(c => ({ ...c, revenueHistory: [...(c.revenueHistory || [])] })),
     regions: world.regions.map(r => ({
       ...r,
       stocks: { ...r.stocks },

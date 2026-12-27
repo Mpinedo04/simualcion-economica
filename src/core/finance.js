@@ -172,6 +172,9 @@ export function stepFinanceAndSettlement(world, system, policy, event, labor, pr
           totalMortgageDefaults += writeoff;
           h.housingType = 'rent';
           h.homeValue = 0;
+          if (!h.biography) h.biography = [];
+          h.biography.unshift({ q: world.quarter, text: 'Sufrió impago hipotecario y pasó a vivir de alquiler.' });
+          if (h.biography.length > 8) h.biography.length = 8;
         } else {
           hhMortInterest[i] = mInt;
           hhMortPrincipal[i] = mPrin;
@@ -470,6 +473,9 @@ export function stepFinanceAndSettlement(world, system, policy, event, labor, pr
 
     firm.lastProfit = operatingProfit;
     firm.lastRevenue = totalRev;
+    if (!firm.revenueHistory) firm.revenueHistory = [];
+    firm.revenueHistory.push(Math.round(totalRev));
+    if (firm.revenueHistory.length > 12) firm.revenueHistory.shift();
     firm.lastInvestment = invSpend;
     firm.lastRd = rdSpend;
     firm.inventory = s === 1 ? 0 : clamp(Math.max(0, firm.inventory + produced - soldDomestic - soldExport), 0, firm.capacity * 1.6);
@@ -485,6 +491,7 @@ export function stepFinanceAndSettlement(world, system, policy, event, labor, pr
       firm.loanDebt -= writeoff;
       companyLoanWriteoffs += writeoff;
       firm.alive = false;
+      firm.bankruptQuarter = world.quarter;
       bankruptcies += 1;
       world.cumulativeBankruptcies += 1;
       world.regions[firm.region].bankruptcies += 1;
