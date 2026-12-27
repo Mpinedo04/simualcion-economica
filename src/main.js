@@ -1,4 +1,4 @@
-import { SYSTEMS, SECTORS, RESOURCES } from './systems/catalog.js';
+import { SYSTEMS } from './systems/catalog.js';
 import { ARCHETYPES, getArchetype } from './systems/archetypes.js';
 import { LAB_EVENTS } from './core/events.js';
 import { METRIC_CATALOG } from './core/metrics.js';
@@ -9,23 +9,16 @@ import { renderChronicle, renderInspector } from './ui/inspector.js';
 import { renderGovernorPanel } from './ui/governor.js';
 
 const STORAGE_KEY = 'economic-systems-lab-v1';
-const PAGES = {
-  observatory: '6 MUNDOS EN PARALELO',
-  society: 'ZOOM DE SOCIEDAD VIVA',
-  comparison: 'COMPARADOR EN VIVO',
-  setup: 'SOCIEDAD INICIAL',
-  experiments: 'EXPERIMENTOS Y EXPORTACIÓN',
-  model: 'MODELO Y METODOLOGÍA'
-};
+const SPEEDS = [1, 4, 12, 50];
 
 const PRIORITIES = [
-  ['production', 'Producción'],
-  ['wellbeing', 'Bienestar'],
+  ['wellbeing', 'Nivel de vida'],
   ['equality', 'Igualdad'],
-  ['freedom', 'Libertad'],
-  ['resilience', 'Resiliencia'],
-  ['sustainability', 'Sostenibilidad'],
-  ['cohesion', 'Cohesión social'],
+  ['production', 'Riqueza producida'],
+  ['cohesion', 'Paz social'],
+  ['sustainability', 'Medio ambiente'],
+  ['freedom', 'Libertad económica'],
+  ['resilience', 'Resistencia a crisis'],
   ['innovation', 'Innovación']
 ];
 
@@ -38,7 +31,7 @@ const DEFAULT_CONFIG = {
   governorSystemId: '',
   initialOverrides: {},
   overrides: {},
-  priorities: { production: 1.0, wellbeing: 1.35, equality: 1.25, freedom: 0.9, resilience: 1.1, sustainability: 1.2, cohesion: 1.15, innovation: 1.0 },
+  priorities: { production: 1.0, wellbeing: 1.4, equality: 1.2, freedom: 0.9, resilience: 1.1, sustainability: 1.2, cohesion: 1.2, innovation: 1.0 },
   batchYears: 25,
   batchRuns: 5,
   batchCrisis: { type: 'none', year: 8, severity: 0.65 }
@@ -50,7 +43,10 @@ function loadSaved() {
 
 const saved = loadSaved();
 const state = {
-  page: 'observatory',
+  page: 'observatory',        // observatory | society | compare | model
+  societyTab: 'map',          // map | governor | agents
+  compareTab: 'live',         // live | batch
+  detailMode: saved.detailMode === 'economist' ? 'economist' : 'simple',
   config: {
     ...DEFAULT_CONFIG,
     ...(saved.config || {}),
@@ -63,17 +59,16 @@ const state = {
   selectedRegionIdx: null,
   inspectorTab: 'regions',
   newsFilter: 'all',
-  compareMetric: 'realGdp',
-  sparkMetric: 'realGdp',
+  compareMetric: 'wellbeing',
   quarter: 1,
   year: 1,
   qInYear: 1,
   playing: false,
   speed: 4,
   activeShock: null,
-  snapshots: new Map(),   // systemId -> snapshot
-  histories: new Map(),   // systemId -> compactRow[]
-  inspection: null,       // deep inspection for focusedSystemId
+  snapshots: new Map(),
+  histories: new Map(),
+  inspection: null,
   batchRunning: false,
   batchProgress: { completed: 0, total: 0, run: 0, system: '' },
   batchResult: null
@@ -81,12 +76,16 @@ const state = {
 
 function persistConfig() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ config: state.config, selected: state.selected }));
-  } catch { /* ignore quota errors */ }
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      config: state.config,
+      selected: state.selected,
+      detailMode: state.detailMode
+    }));
+  } catch { /* ignore */ }
 }
 
 // =========================================================================
-// WEB WORKER CONNECTION
+// WEB WORKER
 // =========================================================================
 const worker = new Worker('/src/worker/sim-worker.js', { type: 'module' });
 
@@ -124,7 +123,7 @@ worker.onmessage = event => {
       }
       if (msg.inspection) state.inspection = msg.inspection;
       updateChrome();
-      if (state.page === 'observatory' || state.page === 'society' || state.page === 'comparison') {
+      if (state.page === 'observatory' || state.page === 'society' || (state.page === 'compare' && state.compareTab === 'live')) {
         renderPage();
       }
       break;
@@ -148,7 +147,8 @@ worker.onmessage = event => {
 
     case 'SHOCK_SCHEDULED':
       state.activeShock = msg.activeShock;
-      toast('Evento de laboratorio activado en los 6 mundos (' + (LAB_EVENTS.find(e => e.id === msg.activeShock.type)?.name || msg.activeShock.type) + ').');
+      toast('Evento activado en los 6 mundos: ' + (LAB_EVENTS.find(e => e.id === msg.activeShock.type)?.name || msg.activeShock.type));
+      renderPage();
       break;
 
     case 'BATCH_PROGRESS':
@@ -159,14 +159,14 @@ worker.onmessage = event => {
     case 'BATCH_DONE':
       state.batchRunning = false;
       state.batchResult = msg.result;
-      toast('Experimento en lote completado (' + msg.result.config.runs + ' réplicas × ' + msg.result.systems.length + ' sistemas).');
-      if (state.page === 'experiments') renderPage();
+      toast('Simulación rápida completada (' + msg.result.config.years + ' años × ' + msg.result.config.runs + ' réplicas).');
+      if (state.page === 'compare') renderPage();
       break;
 
     case 'BATCH_CANCELLED':
       state.batchRunning = false;
       toast('Experimento cancelado.');
-      if (state.page === 'experiments') renderPage();
+      if (state.page === 'compare') renderPage();
       break;
 
     case 'ERROR':
@@ -178,14 +178,11 @@ worker.onmessage = event => {
 
 function initSimulation() {
   persistConfig();
-  worker.postMessage({
-    type: 'INIT_WORLDS',
-    config: { ...state.config, selected: state.selected }
-  });
+  worker.postMessage({ type: 'INIT_WORLDS', config: { ...state.config, selected: state.selected } });
 }
 
 // =========================================================================
-// HELPERS
+// PLAIN-LANGUAGE TRANSLATORS (FOR NON-ECONOMISTS)
 // =========================================================================
 function esc(v) {
   return String(v ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
@@ -193,18 +190,62 @@ function esc(v) {
 function fmt(v, d = 1) {
   return Number.isFinite(Number(v)) ? Number(v).toLocaleString('es-ES', { minimumFractionDigits: d, maximumFractionDigits: d }) : '—';
 }
-function intFmt(v) {
-  return Number.isFinite(Number(v)) ? Math.round(Number(v)).toLocaleString('es-ES') : '—';
-}
 function sysMeta(id) { return SYSTEMS.find(s => s.id === id) || SYSTEMS[0]; }
+
+function barColor(score) {
+  if (score >= 72) return '#34d399';
+  if (score >= 52) return '#38bdf8';
+  if (score >= 35) return '#fbbf24';
+  return '#fb7185';
+}
+
+function societyMood(r) {
+  const health = r.wellbeing * 0.45 + r.socialCohesion * 0.30 + (100 - Math.min(100, r.unemployment * 3.5)) * 0.25;
+  if (r.banksStressed > 0 || r.strikeRate > 12 || health < 42) return { cls: 'mood-bad', label: 'En crisis' };
+  if (r.rentBurden > 42 || r.inflation > 9 || r.debtRatio > 160 || health < 60) return { cls: 'mood-warn', label: 'En tensión' };
+  if (health >= 76) return { cls: 'mood-great', label: 'Próspera' };
+  return { cls: 'mood-ok', label: 'Estable' };
+}
+
+function buildHumanStory(r, meta) {
+  const good = [];
+  const bad = [];
+  if (r.wellbeing >= 76) good.push('alto nivel de vida');
+  if (r.unemployment <= 5.5) good.push('casi pleno empleo');
+  if (r.giniIncome <= 0.33) good.push('baja desigualdad');
+  if (r.socialCohesion >= 68) good.push('buena cohesión social');
+  if (r.realGdp >= 1050) good.push('fuerte producción');
+
+  if (r.rentBurden > 38) bad.push('alquileres muy caros');
+  if (r.unemployment > 12) bad.push(`paro elevado (${fmt(r.unemployment, 0)}%)`);
+  if (r.giniIncome > 0.42) bad.push('desigualdad alta');
+  if (r.debtRatio > 150) bad.push(`deuda pública alta (${fmt(r.debtRatio, 0)}%)`);
+  if (r.strikeRate > 8) bad.push('huelgas y protestas');
+  if (r.banksStressed > 0) bad.push('bancos en apuros');
+  if (r.inflation > 8) bad.push('precios subiendo rápido');
+  if (r.resources < 45) bad.push('recursos naturales agotándose');
+
+  if (good.length && bad.length) {
+    return `Destaca por ${good.slice(0, 2).join(' y ')}, pero sufre ${bad.slice(0, 2).join(' y ')}.`;
+  }
+  if (good.length) {
+    return `Sociedad equilibrada con ${good.slice(0, 2).join(' y ')} y automatización al ${fmt(r.automationRate, 0)}%.`;
+  }
+  if (bad.length) {
+    return `Atraviesa un momento difícil por ${bad.slice(0, 2).join(' y ')}.`;
+  }
+  return meta.premise;
+}
+
 function toast(message, isError = false) {
   const region = document.getElementById('toast-region');
   const el = document.createElement('div');
   el.className = 'toast' + (isError ? ' error' : '');
   el.textContent = message;
   region.append(el);
-  setTimeout(() => el.remove(), 4200);
+  setTimeout(() => el.remove(), 3800);
 }
+
 function downloadFile(name, content, type) {
   const blob = new Blob([content], { type });
   const url = URL.createObjectURL(blob);
@@ -217,502 +258,499 @@ function downloadFile(name, content, type) {
 
 function updateChrome() {
   const arch = getArchetype(state.config.archetypeId);
-  const archEl = document.getElementById('sidebar-archetype-name');
+  const archEl = document.getElementById('header-archetype-name');
   if (archEl) archEl.textContent = arch.name;
 
-  const crumb = document.getElementById('page-breadcrumb');
-  if (crumb) crumb.textContent = PAGES[state.page] || 'OBSERVATORIO';
-
-  const clock = document.getElementById('live-clock');
+  const dock = document.getElementById('time-dock');
+  const playIcon = document.getElementById('play-icon');
+  const playLabel = document.getElementById('play-label');
   const clockLabel = document.getElementById('clock-label');
   const clockStatus = document.getElementById('clock-status');
-  const clockDot = document.getElementById('clock-dot');
-  const sideDot = document.getElementById('sidebar-live-dot');
-  const playBtn = document.getElementById('btn-play-toggle');
+  const speedBtn = document.getElementById('btn-speed-cycle');
 
-  if (clockLabel) clockLabel.textContent = `AÑO ${state.year} · T${state.qInYear}`;
-  if (clockStatus) clockStatus.textContent = state.playing ? `EN VIVO · ${state.speed}x` : 'PAUSADO';
-  if (clock) clock.classList.toggle('running', state.playing);
-  if (clockDot) clockDot.classList.toggle('paused', !state.playing);
-  if (sideDot) sideDot.classList.toggle('paused', !state.playing);
-  if (playBtn) playBtn.textContent = state.playing ? '❚❚ Pausar' : '▷ Iniciar';
+  if (dock) dock.classList.toggle('running', state.playing);
+  if (playIcon) playIcon.textContent = state.playing ? '❚❚' : '▶';
+  if (playLabel) playLabel.textContent = state.playing ? 'Pausar' : 'Simular';
+  if (clockLabel) clockLabel.textContent = `Año ${state.year} · T${state.qInYear}`;
+  if (clockStatus) clockStatus.textContent = state.playing ? 'Evolucionando' : 'En pausa';
+  if (speedBtn) speedBtn.textContent = `${state.speed}x`;
 
-  document.querySelectorAll('.speed-btn').forEach(btn => {
-    btn.classList.toggle('active', Number(btn.dataset.speed) === state.speed);
-  });
-  document.querySelectorAll('.nav-item').forEach(btn => {
-    btn.classList.toggle('active', btn.dataset.page === state.page);
+  document.querySelectorAll('.nav-pill').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.nav === state.page || (state.page === 'model' && btn.dataset.nav === 'compare'));
   });
 }
 
 // =========================================================================
-// VIEW 1: OBSERVATORIO VIVO (6 MUNDOS EN PARALELO)
+// VIEW 1: 6 MUNDOS EN PARALELO (ULTRA CLEAN)
 // =========================================================================
 function renderObservatory() {
   const arch = getArchetype(state.config.archetypeId);
   const activeIds = state.selected.filter(id => state.snapshots.has(id));
-  const sparkOptions = [
-    ['realGdp', 'PIB real'],
-    ['wellbeing', 'Bienestar'],
-    ['unemployment', 'Desempleo'],
-    ['automationRate', 'Automatización'],
-    ['giniIncome', 'Gini ingresos'],
-    ['debtRatio', 'Deuda pública'],
-    ['socialCohesion', 'Cohesión']
-  ].map(([k, lbl]) => `<option value="${k}" ${state.sparkMetric === k ? 'selected' : ''}>Curva: ${lbl}</option>`).join('');
+  const isEcon = state.detailMode === 'economist';
 
   const cards = activeIds.map(id => {
     const meta = sysMeta(id);
     const snap = state.snapshots.get(id);
     const r = snap.row;
+    const mood = societyMood(r);
+    const story = buildHumanStory(r, meta);
     const latest = (snap.latestNews && snap.latestNews[0]) || null;
-    const alerts = (snap.alerts || []).map(a => `<span class="mini-badge ${a.type === 'critical' ? 'danger' : 'warn'}">${esc(a.label)}</span>`).join('');
-    const govBadge = snap.governedByUser ? '<span class="mini-badge warn">INTERVENIDO</span>' : '<span class="mini-badge ok">AUTÓNOMO</span>';
+
+    // 4 human-friendly scores (0..100)
+    const lifeScore = Math.round(r.wellbeing);
+    const jobsScore = Math.round(Math.max(0, Math.min(100, 100 - r.unemployment * 3.5)));
+    const eqScore = Math.round(Math.max(0, Math.min(100, (1 - r.giniIncome) * 65 + r.socialCohesion * 0.45)));
+    const ecoScore = Math.round(Math.max(0, Math.min(100, (r.realGdp / 13) * 0.65 + Math.max(0, 100 - Math.abs(r.inflation - 2) * 5 - Math.max(0, r.debtRatio - 100) * 0.3) * 0.35)));
+
+    const bodyMetrics = isEcon
+      ? `
+        <div class="econ-grid">
+          <div class="econ-cell"><small>PIB real</small><strong>${fmt(r.realGdp, 0)}</strong></div>
+          <div class="econ-cell"><small>Paro</small><strong class="${r.unemployment > 12 ? 'neg' : ''}">${fmt(r.unemployment, 1)}%</strong></div>
+          <div class="econ-cell"><small>Gini ing.</small><strong>${fmt(r.giniIncome, 3)}</strong></div>
+          <div class="econ-cell"><small>Alquiler</small><strong class="${r.rentBurden > 40 ? 'neg' : ''}">${fmt(r.rentBurden, 0)}%</strong></div>
+          <div class="econ-cell"><small>Inflación</small><strong>${fmt(r.inflation, 1)}%</strong></div>
+          <div class="econ-cell"><small>Deuda/PIB</small><strong class="${r.debtRatio > 140 ? 'neg' : ''}">${fmt(r.debtRatio, 0)}%</strong></div>
+        </div>
+      `
+      : `
+        <div class="pillar-list">
+          <div class="pillar" title="Acceso a comida, vivienda, salud y satisfacción vital">
+            <div class="pillar-top"><span class="pillar-label">Nivel de vida</span><span class="pillar-val">${lifeScore}/100</span></div>
+            <div class="pillar-bar"><div class="pillar-fill" style="width:${lifeScore}%;background:${barColor(lifeScore)}"></div></div>
+          </div>
+          <div class="pillar" title="Porcentaje de personas activas con empleo (paro: ${fmt(r.unemployment, 1)}%)">
+            <div class="pillar-top"><span class="pillar-label">Empleo</span><span class="pillar-val">${fmt(r.employment, 0)}%</span></div>
+            <div class="pillar-bar"><div class="pillar-fill" style="width:${jobsScore}%;background:${barColor(jobsScore)}"></div></div>
+          </div>
+          <div class="pillar" title="Igualdad de ingresos y paz social">
+            <div class="pillar-top"><span class="pillar-label">Igualdad y paz</span><span class="pillar-val">${eqScore}/100</span></div>
+            <div class="pillar-bar"><div class="pillar-fill" style="width:${eqScore}%;background:${barColor(eqScore)}"></div></div>
+          </div>
+          <div class="pillar" title="Riqueza producida, estabilidad de precios y deuda">
+            <div class="pillar-top"><span class="pillar-label">Economía</span><span class="pillar-val">${ecoScore}/100</span></div>
+            <div class="pillar-bar"><div class="pillar-fill" style="width:${ecoScore}%;background:${barColor(ecoScore)}"></div></div>
+          </div>
+        </div>
+      `;
 
     return `
-      <article class="world-card" style="--model-color:${meta.color}">
-        <div class="world-card-head">
-          <div class="world-title">
-            <span class="world-icon">${meta.icon}</span>
+      <article class="world-card" style="--sys-color:${meta.color}" data-zoom-system="${id}">
+        <div class="wc-top">
+          <div class="wc-identity">
+            <span class="wc-icon">${meta.icon}</span>
             <div>
               <h3>${esc(meta.name)}</h3>
-              <small>${esc(meta.short)} · ${r.companiesActive} emp · ${r.population} hog</small>
+              <small>${snap.governedByUser ? '★ Bajo tu mando' : `${r.population} familias · ${r.companiesActive} empresas`}</small>
             </div>
           </div>
-          ${govBadge}
+          <span class="mood-badge ${mood.cls}">${mood.label}</span>
         </div>
-        <div class="world-metrics">
-          <div class="wm-cell"><small>PIB real</small><strong>${fmt(r.realGdp, 0)}</strong></div>
-          <div class="wm-cell"><small>Bienestar</small><strong>${fmt(r.wellbeing, 1)}</strong></div>
-          <div class="wm-cell"><small>Paro</small><strong class="${r.unemployment > 12 ? 'neg' : ''}">${fmt(r.unemployment, 1)}%</strong></div>
-          <div class="wm-cell"><small>Gini ing.</small><strong>${fmt(r.giniIncome, 3)}</strong></div>
-          <div class="wm-cell"><small>Auto.</small><strong>${fmt(r.automationRate, 1)}%</strong></div>
-          <div class="wm-cell"><small>Vivienda</small><strong class="${r.rentBurden > 40 ? 'neg' : ''}">${fmt(r.rentBurden, 0)}%</strong></div>
-          <div class="wm-cell"><small>Inflación</small><strong>${fmt(r.inflation, 1)}%</strong></div>
-          <div class="wm-cell"><small>Deuda/PIB</small><strong class="${r.debtRatio > 130 ? 'neg' : ''}">${fmt(r.debtRatio, 0)}%</strong></div>
-          <div class="wm-cell"><small>Cohesión</small><strong>${fmt(r.socialCohesion, 0)}</strong></div>
-        </div>
-        <div class="spark-wrap"><canvas data-spark="${id}" aria-label="Curva de ${esc(meta.name)}"></canvas></div>
-        <div class="alert-strip">${alerts || '<span class="mini-badge">Sin alertas críticas</span>'}</div>
-        <div class="world-headline">
-          <small>${latest ? `AÑO ${latest.year} · T${latest.q} · ${esc(latest.category).toUpperCase()}` : 'CRÓNICA EMERGENTE'}</small>
-          ${latest ? esc(latest.title) : 'Sociedad en evolución orgánica.'}
-        </div>
-        <div class="world-actions">
-          <button class="button button-primary button-small" data-zoom-system="${id}">Entrar · Mapa vivo →</button>
-          <button class="button button-ghost button-small" data-quick-governor="${id}">${snap.governedByUser ? 'Gobernando ⚙' : 'Gobernar'}</button>
+
+        <p class="wc-story">${esc(story)}</p>
+        ${bodyMetrics}
+
+        <div class="spark-box"><canvas data-spark="${id}" aria-label="Evolución de ${esc(meta.name)}"></canvas></div>
+
+        <div class="wc-footer">
+          <span class="wc-news" title="${latest ? esc(latest.title) : ''}">${latest ? '📰 ' + esc(latest.title) : 'Haz clic para entrar en esta sociedad'}</span>
+          <span class="wc-cta">Entrar →</span>
         </div>
       </article>
     `;
   }).join('');
 
   return `
-    <div class="page-head">
+    <div class="view-header">
       <div>
-        <p class="eyebrow">OBSERVATORIO PARALELO · ${esc(arch.short)}</p>
-        <h1>Seis sociedades vivas, un mismo origen.</h1>
-        <p class="lede">Todas arrancan con los mismos ciudadanos, empresas, bancos, regiones y eventos naturales. Pulsa <strong>Iniciar</strong> arriba para ver cómo evoluciona cada una o haz clic en cualquiera para explorar su mapa y tomar decisiones.</p>
+        <span class="eyebrow">Mismo origen · ${esc(arch.name)}</span>
+        <h1>Una misma sociedad, seis futuros posibles.</h1>
+        <p>Pulsa <strong>Simular</strong> arriba para ver cómo evoluciona cada país por sí solo. Haz clic en cualquiera para ver su mapa vivo, leer sus noticias o tomar tú las decisiones.</p>
       </div>
-      <div class="head-actions">
-        <select class="chart-select" id="spark-metric-picker">${sparkOptions}</select>
-        <button class="button button-ghost button-small" data-page="setup">Cambiar arquetipo</button>
+      <div class="header-controls">
+        <div class="segmented" role="group" aria-label="Nivel de detalle">
+          <button class="seg-btn ${!isEcon ? 'active' : ''}" data-detail-mode="simple">Modo sencillo</button>
+          <button class="seg-btn ${isEcon ? 'active' : ''}" data-detail-mode="economist">Modo economista</button>
+        </div>
       </div>
     </div>
-    ${state.activeShock ? `<div class="notice warning" style="margin-bottom:14px"><span class="notice-symbol">⚡</span><div><strong>Evento común activo:</strong> ${esc(LAB_EVENTS.find(e => e.id === state.activeShock.type)?.name || state.activeShock.type)} (${state.activeShock.remainingQuarters} trimestres restantes).</div></div>` : ''}
+
+    ${state.activeShock ? `
+      <div class="banner banner-warn">
+        <span>⚡ <strong>Evento global en curso:</strong> ${esc(LAB_EVENTS.find(e => e.id === state.activeShock.type)?.name || state.activeShock.type)} (${state.activeShock.remainingQuarters} trimestres restantes).</span>
+      </div>
+    ` : ''}
+
     <div class="worlds-grid">${cards}</div>
   `;
 }
 
 // =========================================================================
-// VIEW 2: ZOOM DE SOCIEDAD (MAPA VIVO + CRÓNICA + GOBERNANTE + INSPECTOR)
+// VIEW 2: EXPLORAR UNA SOCIEDAD (3 PESTAÑAS LIMPIAS)
 // =========================================================================
 function renderSocietyZoom() {
   const id = state.focusedSystemId;
   const meta = sysMeta(id);
   const snap = state.snapshots.get(id);
-  if (!snap) return '<div class="empty-inline">Inicializando sociedad...</div>';
+  if (!snap) return '<div style="padding:32px;text-align:center;color:var(--text-muted)">Cargando sociedad...</div>';
   const r = snap.row;
+  const isEcon = state.detailMode === 'economist';
 
   const switcher = state.selected.map(sysId => {
     const m = sysMeta(sysId);
     const s = state.snapshots.get(sysId);
-    return `<button class="sys-pill ${sysId === id ? 'active' : ''}" style="--pill-color:${m.color}" data-focus-system="${sysId}"><i></i>${esc(m.name)}${s && s.governedByUser ? ' ★' : ''}</button>`;
+    return `<button class="sys-chip ${sysId === id ? 'active' : ''}" style="--sys-color:${m.color}" data-focus-system="${sysId}"><i></i>${esc(m.name)}${s && s.governedByUser ? ' ★' : ''}</button>`;
   }).join('');
 
-  return `
-    <div class="page-head" style="margin-bottom:14px">
-      <div>
-        <p class="eyebrow">SOCIEDAD EN DETALLE · ${esc(meta.short)} ${snap.governedByUser ? '· MODO GOBERNANTE' : ''}</p>
-        <h1>${esc(meta.name)}</h1>
-        <p class="lede">${esc(meta.premise)}</p>
-      </div>
-      <div class="head-actions">
-        <button class="button button-ghost button-small" data-page="observatory">← Volver a los 6 mundos</button>
-      </div>
-    </div>
+  const kpis = isEcon
+    ? `
+      <div class="kpi-tile"><small>PIB real / persona</small><strong>${fmt(r.realGdp, 0)}</strong><span>Crecimiento ${fmt(r.growth, 1)}% · Infl. ${fmt(r.inflation, 1)}%</span></div>
+      <div class="kpi-tile"><small>Desempleo · Auto.</small><strong>${fmt(r.unemployment, 1)}%</strong><span>Automatización al ${fmt(r.automationRate, 1)}%</span></div>
+      <div class="kpi-tile"><small>Gini ingresos · Vivienda</small><strong>${fmt(r.giniIncome, 3)}</strong><span>Alquiler: ${fmt(r.rentBurden, 0)}% del salario</span></div>
+      <div class="kpi-tile"><small>Deuda pública · Tipos</small><strong>${fmt(r.debtRatio, 0)}%</strong><span>Tipos ${fmt(r.baseRate, 1)}% · Mora ${fmt(r.bankNplRatio, 1)}%</span></div>
+    `
+    : `
+      <div class="kpi-tile"><small>Nivel de vida</small><strong style="color:${barColor(r.wellbeing)}">${Math.round(r.wellbeing)} / 100</strong><span>Necesidades cubiertas al ${fmt(r.essentialAccess, 0)}%</span></div>
+      <div class="kpi-tile"><small>Personas con empleo</small><strong>${fmt(r.employment, 0)}%</strong><span>${fmt(r.automationRate, 0)}% de tareas automatizadas</span></div>
+      <div class="kpi-tile"><small>Coste de la vivienda</small><strong class="${r.rentBurden > 38 ? 'neg' : ''}">${fmt(r.rentBurden, 0)}% del sueldo</strong><span>${r.rentBurden > 38 ? 'Difícil para familias jóvenes' : 'Asequible en la mayoría de zonas'}</span></div>
+      <div class="kpi-tile"><small>Clima social y confianza</small><strong>${Math.round(r.socialCohesion)} / 100</strong><span>${r.strikeRate > 8 ? 'Protestas y huelgas activas' : 'Estabilidad institucional'}</span></div>
+    `;
 
-    <div class="system-switcher">${switcher}</div>
-
-    <div class="kpi-grid" style="margin-bottom:15px">
-      <div class="card kpi-card"><span class="kpi-label">PIB real / persona</span><strong class="kpi-value">${fmt(r.realGdp, 0)}</strong><span class="kpi-meta">crecimiento ${fmt(r.growth, 1)}% · infl. ${fmt(r.inflation, 1)}%</span></div>
-      <div class="card kpi-card"><span class="kpi-label">Bienestar · Cohesión</span><strong class="kpi-value kpi-accent">${fmt(r.wellbeing, 1)}</strong><span class="kpi-meta">cohesión ${fmt(r.socialCohesion, 0)} · legitimidad ${fmt(r.legitimacy, 0)}</span></div>
-      <div class="card kpi-card"><span class="kpi-label">Empleo · Automatización</span><strong class="kpi-value">${fmt(r.employment, 1)}%</strong><span class="kpi-meta">auto. emergente ${fmt(r.automationRate, 1)}% · paro ${fmt(r.unemployment, 1)}%</span></div>
-      <div class="card kpi-card"><span class="kpi-label">Vivienda · Banca · Deuda</span><strong class="kpi-value">${fmt(r.rentBurden, 0)}% alq.</strong><span class="kpi-meta">tipos ${fmt(r.baseRate, 2)}% · mora ${fmt(r.bankNplRatio, 1)}% · deuda ${fmt(r.debtRatio, 0)}%</span></div>
-    </div>
-
-    <div class="zoom-grid">
-      <div class="card section-card">
-        <div class="card-header">
+  let tabContent = '';
+  if (state.societyTab === 'map') {
+    const selReg = state.selectedRegionIdx !== null ? snap.regions[state.selectedRegionIdx] : null;
+    const spotlight = selReg
+      ? `
+        <div class="region-spotlight">
           <div>
-            <h2>Mapa Regional Vivo (5 Regiones + Puerto Exterior)</h2>
-            <p>Flujos comerciales, migración, estrés hídrico/vivienda y empresas activas en tiempo real.</p>
+            <strong><span class="swatch" style="background:${selReg.color}"></span>${esc(selReg.name)}</strong>
+            <div style="font-size:12.5px;color:var(--text-secondary)">Haz clic en otra región o vuelve a pulsar para ver todo el país.</div>
           </div>
-          <span class="status-tag">AÑO ${state.year} · T${state.qInYear}</span>
+          <div class="region-spotlight-stats">
+            <span>Familias: <b>${selReg.population}</b></span>
+            <span>Empresas: <b>${selReg.activeFirms}</b></span>
+            <span>Paro: <b>${fmt(selReg.unemployment, 1)}%</b></span>
+            <span>Alquiler: <b>${fmt((selReg.rentPrice / Math.max(40, selReg.avgWage)) * 100, 0)}% sueldo</b></span>
+            <span>Agua: <b>${fmt(Math.max(0, 100 - selReg.waterStress), 0)}%</b></span>
+          </div>
         </div>
-        <div style="padding:0 16px 16px">
-          <div class="map-wrap"><canvas id="living-map-canvas" aria-label="Mapa interactivo de las 5 regiones"></canvas></div>
+      `
+      : '';
+
+    tabContent = `
+      <div class="map-news-layout">
+        <div class="card card-body">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+            <div>
+              <h2 style="margin:0;font-size:17px">Mapa Vivo del País</h2>
+              <p style="margin:2px 0 0;font-size:13px;color:var(--text-secondary)">Comercio interno, migración de familias y puerto exterior en tiempo real.</p>
+            </div>
+          </div>
+          <div class="map-stage"><canvas id="living-map-canvas" aria-label="Mapa de regiones"></canvas></div>
+          ${spotlight}
         </div>
-      </div>
 
-      <div class="card card-pad">
-        <div class="form-section-title"><h2>Periódico Histórico Emergente</h2><span class="tiny-label">HECHOS REALES</span></div>
-        ${renderChronicle(state.inspection ? state.inspection.chronicle : snap.latestNews, state.newsFilter)}
-      </div>
-    </div>
-
-    <div style="margin-top:15px">
-      ${renderGovernorPanel(snap, meta)}
-    </div>
-
-    <div class="card card-pad" style="margin-top:15px">
-      <div class="form-section-title"><h2>Inspector de Agentes, Banca y Demografía</h2><span class="tiny-label">NIVEL MICRO</span></div>
-      ${renderInspector(snap, state.inspection, state.inspectorTab, state.selectedRegionIdx)}
-    </div>
-  `;
-}
-
-// =========================================================================
-// VIEW 3: COMPARADOR EN VIVO
-// =========================================================================
-function renderComparison() {
-  const metricOptions = Object.entries(CHART_METRICS)
-    .map(([k, v]) => `<option value="${k}" ${state.compareMetric === k ? 'selected' : ''}>${esc(v.label)}</option>`)
-    .join('');
-
-  const activeSeries = state.selected
-    .filter(id => state.snapshots.has(id))
-    .map(id => ({ systemId: id, snap: state.snapshots.get(id), score: weightedScore(state.snapshots.get(id).row, state.config.priorities) }))
-    .sort((a, b) => b.score - a.score);
-
-  const bars = activeSeries.map((item, idx) => {
-    const m = sysMeta(item.systemId);
-    return `
-      <div class="bar-row">
-        <div class="bar-label"><span class="rank-badge">${idx + 1}</span>${esc(m.name)}${item.snap.governedByUser ? ' ★' : ''}</div>
-        <div class="bar-track"><div class="bar-fill" style="width:${Math.max(2, Math.min(100, item.score))}%;--bar-color:${m.color}"></div></div>
-        <div class="bar-value">${fmt(item.score, 1)}</div>
+        <div class="card card-body">
+          <h2 style="margin:0 0 4px;font-size:17px">Periódico de la Sociedad</h2>
+          <p style="margin:0 0 12px;font-size:13px;color:var(--text-secondary)">Titulares generados automáticamente por lo que ocurre en este país.</p>
+          ${renderChronicle(state.inspection ? state.inspection.chronicle : snap.latestNews, state.newsFilter)}
+        </div>
       </div>
     `;
-  }).join('');
-
-  const weights = PRIORITIES.map(([k, lbl]) => {
-    const val = Number(state.config.priorities[k] ?? 1);
-    return `<div class="policy-control"><label>${lbl} <output data-priority-out="${k}">${fmt(val, 1)}</output></label><input type="range" min="0" max="3" step="0.1" value="${val}" data-priority="${k}"></div>`;
-  }).join('');
-
-  const tableRows = activeSeries.map(item => {
-    const m = sysMeta(item.systemId);
-    const r = item.snap.row;
-    return `
-      <tr>
-        <td><span class="system-name-cell"><i class="system-swatch" style="background:${m.color}"></i>${esc(m.name)}${item.snap.governedByUser ? ' <span class="mini-badge warn">★</span>' : ''}</span></td>
-        <td class="numeric">${fmt(r.realGdp, 0)}</td>
-        <td class="numeric">${fmt(r.wellbeing, 1)}</td>
-        <td class="numeric">${fmt(r.unemployment, 1)}%</td>
-        <td class="numeric">${fmt(r.automationRate, 1)}%</td>
-        <td class="numeric">${fmt(r.giniIncome, 3)}</td>
-        <td class="numeric">${fmt(r.rentBurden, 0)}%</td>
-        <td class="numeric">${fmt(r.inflation, 1)}%</td>
-        <td class="numeric">${fmt(r.debtRatio, 0)}%</td>
-        <td class="numeric">${fmt(r.tradeBalanceRatio, 1)}%</td>
-        <td class="numeric">${fmt(r.socialCohesion, 0)}</td>
-        <td class="numeric">${fmt(r.resources, 0)}%</td>
-      </tr>
-    `;
-  }).join('');
-
-  return `
-    <div class="page-head">
-      <div>
-        <p class="eyebrow">COMPARACIÓN SINCRONIZADA · AÑO ${state.year} T${state.qInYear}</p>
-        <h1>Cómo diverge una misma sociedad.</h1>
-        <p class="lede">Todas las curvas se actualizan en vivo conforme avanza el reloj. Los pesos de prioridades solo cambian la lectura del índice resumen, nunca alteran el motor.</p>
-      </div>
-    </div>
-
-    <div class="split">
-      <div class="card section-card">
-        <div class="card-header">
-          <div><h2>Trayectoria comparada en vivo</h2><p>${esc(CHART_METRICS[state.compareMetric]?.unit || '')}</p></div>
-          <select class="chart-select" id="compare-metric-picker">${metricOptions}</select>
-        </div>
-        <div class="chart-legend">${renderLegend(activeSeries)}</div>
-        <div class="chart-wrap"><canvas id="live-compare-chart" aria-label="Gráfico comparativo en vivo"></canvas></div>
-      </div>
-
-      <div class="card section-card">
-        <div class="card-header"><div><h2>Lectura según prioridades</h2><p>Índice compuesto 0–100 · no es un ranking universal</p></div></div>
-        <div class="comparison-bars">${bars}</div>
-      </div>
-    </div>
-
-    <div class="card card-pad" style="margin-top:14px">
-      <div class="form-section-title"><h2>Prioridades sociales (pesos del índice)</h2><span class="tiny-label">REPONDERA EN VIVO</span></div>
-      <div class="policy-grid">${weights}</div>
-    </div>
-
-    <div class="card section-card" style="margin-top:14px">
-      <div class="card-header"><div><h2>Tabla instantánea de los 6 sistemas</h2><p>Estado actual del trimestre ${state.quarter}</p></div></div>
-      <div class="data-table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Sistema</th><th class="numeric">PIB real</th><th class="numeric">Bienestar</th><th class="numeric">Paro</th>
-              <th class="numeric">Auto.</th><th class="numeric">Gini ing.</th><th class="numeric">Alquiler</th>
-              <th class="numeric">Inflación</th><th class="numeric">Deuda/PIB</th><th class="numeric">Bal. Com.</th>
-              <th class="numeric">Cohesión</th><th class="numeric">Reservas</th>
-            </tr>
-          </thead>
-          <tbody>${tableRows}</tbody>
-        </table>
-      </div>
-    </div>
-  `;
-}
-
-// =========================================================================
-// VIEW 4: CONFIGURAR SOCIEDAD INICIAL (ARQUETIPOS + AJUSTES)
-// =========================================================================
-function renderSetup() {
-  const arch = getArchetype(state.config.archetypeId);
-  const eff = { ...arch.profile, ...(state.config.initialOverrides || {}) };
-
-  const archCards = ARCHETYPES.map(a => `
-    <button class="archetype-card ${state.config.archetypeId === a.id ? 'selected' : ''}" data-pick-archetype="${a.id}">
-      <small class="code">${esc(a.short)}</small>
-      <strong>${esc(a.name)}</strong>
-      <p>${esc(a.tagline)}</p>
-      <div class="arch-tags">
-        <span>Edad med. ${a.profile.medianAge}</span>
-        <span>Deuda ${Math.round(a.profile.publicDebtToGdp * 100)}%</span>
-        <span>Auto. ${Math.round(a.profile.initialAutomation * 100)}%</span>
-        <span>Recursos ${a.profile.resourceMultiplier}x</span>
-      </div>
-    </button>
-  `).join('');
-
-  const govOptions = '<option value="">Ninguno (los 6 en piloto automático)</option>' +
-    SYSTEMS.map(s => `<option value="${s.id}" ${state.config.governorSystemId === s.id ? 'selected' : ''}>Gobernar ${esc(s.name)} desde Año 1</option>`).join('');
-
-  return `
-    <div class="page-head">
-      <div>
-        <p class="eyebrow">CONFIGURACIÓN INICIAL DE LA SOCIEDAD</p>
-        <h1>Elige el punto de partida.</h1>
-        <p class="lede">Selecciona un arquetipo realista de país y ajusta sus condiciones de arranque si lo deseas. Al aplicar, los 6 sistemas renacen en paralelo desde ese mismo instante.</p>
-      </div>
-      <div class="head-actions">
-        <button class="button button-primary" data-action="apply-setup">▷ Lanzar nueva sociedad</button>
-      </div>
-    </div>
-
-    <div class="card card-pad" style="margin-bottom:14px">
-      <div class="form-section-title"><h2>1 · Arquetipo de sociedad inicial</h2><span class="tiny-label">4 PERFILES REALISTAS</span></div>
-      <div class="archetype-grid">${archCards}</div>
-    </div>
-
-    <div class="split">
-      <div class="card card-pad">
-        <div class="form-section-title"><h2>2 · Escala, semilla y condiciones iniciales</h2><span class="tiny-label">OPCIONAL</span></div>
-        <div class="form-grid">
-          <div class="field"><label>Hogares representativos</label><input type="number" min="200" max="3000" step="100" value="${state.config.population}" data-setup="population"><span class="field-hint">Recomendado: 800–1.500 para 6 mundos fluidos</span></div>
-          <div class="field"><label>Empresas iniciales</label><input type="number" min="20" max="120" step="5" value="${state.config.firms}" data-setup="firms"><span class="field-hint">Luego nacen y quiebran solas</span></div>
-          <div class="field"><label>Semilla aleatoria</label><input type="number" value="${state.config.seed}" data-setup="seed"><span class="field-hint">Misma semilla = misma historia</span></div>
-          <div class="field"><label>Información del Planificador IA</label>
-            <select data-setup="plannerMode">
-              <option value="imperfect" ${state.config.plannerMode === 'imperfect' ? 'selected' : ''}>Imperfecta · ruido y retrasos reales</option>
-              <option value="perfect" ${state.config.plannerMode === 'perfect' ? 'selected' : ''}>Actual perfecta · sin conocer el futuro</option>
-            </select>
+  } else if (state.societyTab === 'governor') {
+    tabContent = renderGovernorPanel(snap, meta);
+  } else {
+    tabContent = `
+      <div class="card card-body" style="margin-bottom:16px">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap">
+          <div>
+            <h2 style="margin:0 0 4px;font-size:17px">¿Cómo funciona ${esc(meta.name)}?</h2>
+            <p style="margin:0 0 8px;font-size:13.5px;color:var(--text-secondary)">${esc(meta.premise)}</p>
+            <div style="display:flex;flex-wrap:wrap;gap:14px;font-size:12.5px">
+              <span style="color:#6ee7b7">✓ Puntos fuertes: ${esc(meta.strengths)}</span>
+              <span style="color:#fda4af">⚠ Riesgos: ${esc(meta.vulnerabilities)}</span>
+            </div>
           </div>
-          <div class="field"><label>Deuda pública inicial (% PIB)</label><input type="number" min="0" max="200" step="5" value="${Math.round(eff.publicDebtToGdp * 100)}" data-init-override="publicDebtToGdp" data-pct="1"></div>
-          <div class="field"><label>Educación media inicial (%)</label><input type="number" min="20" max="98" step="2" value="${Math.round(eff.educationMean * 100)}" data-init-override="educationMean" data-pct="1"></div>
-          <div class="field"><label>Automatización inicial (%)</label><input type="number" min="2" max="55" step="2" value="${Math.round(eff.initialAutomation * 100)}" data-init-override="initialAutomation" data-pct="1"></div>
-          <div class="field"><label>Riesgo climático (multiplicador)</label><input type="number" min="0.4" max="2.5" step="0.1" value="${eff.climateRisk}" data-init-override="climateRisk"></div>
         </div>
       </div>
-
-      <div class="card card-pad">
-        <div class="form-section-title"><h2>3 · Sistemas activos y Modo Gobernante</h2><span class="tiny-label">${state.selected.length} / 6 ACTIVOS</span></div>
-        <div class="form-grid" style="margin-bottom:14px">
-          ${SYSTEMS.map(s => `
-            <label class="switch-row" style="padding:7px 0">
-              <input type="checkbox" data-system-toggle="${s.id}" ${state.selected.includes(s.id) ? 'checked' : ''}>
-              <span><strong>${esc(s.name)}</strong><small>${esc(s.short)}</small></span>
-            </label>
-          `).join('')}
-        </div>
-        <div class="field">
-          <label>Modo Gobernante inicial (también activable a mitad de partida)</label>
-          <select data-setup="governorSystemId">${govOptions}</select>
-        </div>
-        <div style="margin-top:14px">
-          <button class="button button-primary" data-action="apply-setup">▷ Reiniciar los 6 mundos con esta sociedad</button>
-        </div>
-      </div>
-    </div>
-  `;
-}
-
-// =========================================================================
-// VIEW 5: EXPERIMENTOS EN LOTE / MONTE CARLO Y EXPORTACIÓN
-// =========================================================================
-function renderExperiments() {
-  const crisisOpts = LAB_EVENTS.map(e =>
-    `<option value="${e.id}" ${state.config.batchCrisis.type === e.id ? 'selected' : ''}>${esc(e.name)}</option>`
-  ).join('');
-
-  const prog = state.batchRunning
-    ? `<div class="simulation-progress" id="batch-progress"><div class="progress-row"><strong>Ejecutando experimento Monte Carlo</strong><span id="batch-numbers">${state.batchProgress.completed} / ${state.batchProgress.total}</span></div><p id="batch-status">${esc(state.batchProgress.system)} · réplica ${state.batchProgress.run}</p><div class="progress-track"><div class="progress-fill" id="batch-fill" style="width:${state.batchProgress.total ? (state.batchProgress.completed / state.batchProgress.total) * 100 : 0}%"></div></div><button class="button button-danger button-small" style="margin-top:10px" data-action="cancel-batch">Cancelar</button></div>`
-    : '';
-
-  let resultSection = '<div class="empty-inline">Ejecuta un experimento en lote para obtener bandas estadísticas p05–p95 entre múltiples semillas y exportar CSV, JSON o informe TXT.</div>';
-  if (state.batchResult) {
-    const res = state.batchResult;
-    resultSection = `
-      <div class="chart-wrap" style="margin-bottom:14px"><canvas id="batch-chart" aria-label="Curva media de experimento en lote"></canvas></div>
-      <div class="data-table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Sistema</th><th class="numeric">PIB real (p05–p95)</th><th class="numeric">Bienestar</th><th class="numeric">Paro</th>
-              <th class="numeric">Auto.</th><th class="numeric">Gini ing.</th><th class="numeric">Deuda/PIB</th>
-              <th class="numeric">Cohesión</th><th class="numeric">Reservas</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${res.systems.map(s => {
-              const m = sysMeta(s.systemId);
-              const g = k => s.metrics[k] ? s.metrics[k].mean : 0;
-              const gdp = s.metrics.realGdp;
-              return `
-                <tr>
-                  <td><span class="system-name-cell"><i class="system-swatch" style="background:${m.color}"></i>${esc(m.name)}</span></td>
-                  <td class="numeric">${fmt(gdp.mean, 0)} <small style="display:block;color:#6c7d79;font:9px var(--mono)">${fmt(gdp.p05, 0)}–${fmt(gdp.p95, 0)}</small></td>
-                  <td class="numeric">${fmt(g('wellbeing'), 1)}</td>
-                  <td class="numeric">${fmt(g('unemployment'), 1)}%</td>
-                  <td class="numeric">${fmt(g('automationRate'), 1)}%</td>
-                  <td class="numeric">${fmt(g('giniIncome'), 3)}</td>
-                  <td class="numeric">${fmt(g('debtRatio'), 0)}%</td>
-                  <td class="numeric">${fmt(g('socialCohesion'), 0)}</td>
-                  <td class="numeric">${fmt(g('resources'), 0)}%</td>
-                </tr>
-              `;
-            }).join('')}
-          </tbody>
-        </table>
+      <div class="card card-body">
+        ${renderInspector(snap, state.inspection, state.inspectorTab, state.selectedRegionIdx)}
       </div>
     `;
   }
 
   return `
-    <div class="page-head">
+    <div class="sys-bar">${switcher}</div>
+
+    <div class="view-header" style="margin-bottom:16px">
       <div>
-        <p class="eyebrow">MODO EXPERIMENTO RÁPIDO · MONTE CARLO</p>
-        <h1>Simula décadas y múltiples semillas de golpe.</h1>
-        <p class="lede">Ejecuta réplicas pareadas con el mismo motor trimestral SFC-ABM en segundo plano (Web Worker) para analizar variabilidad estadística y descargar datos.</p>
+        <span class="eyebrow" style="color:${meta.color}">${esc(meta.short)} ${snap.governedByUser ? '· ★ BAJO TU MANDO' : ''}</span>
+        <h1>${esc(meta.name)}</h1>
+        <p>${esc(buildHumanStory(r, meta))}</p>
       </div>
-      <div class="head-actions">
-        <button class="button button-primary" data-action="run-batch" ${state.batchRunning ? 'disabled' : ''}>▷ Ejecutar lote (${state.config.batchYears} años × ${state.config.batchRuns} réplicas)</button>
-      </div>
-    </div>
-
-    <div class="split">
-      <div class="card card-pad">
-        <div class="form-section-title"><h2>Parámetros del experimento</h2><span class="tiny-label">ARQUETIPO: ${esc(getArchetype(state.config.archetypeId).short)}</span></div>
-        <div class="form-grid">
-          <div class="field"><label>Años a simular</label><input type="number" min="2" max="50" value="${state.config.batchYears}" data-setup="batchYears"><span class="field-hint">4 trimestres por año</span></div>
-          <div class="field"><label>Réplicas Monte Carlo</label><select data-setup="batchRuns"><option value="1" ${state.config.batchRuns == 1 ? 'selected' : ''}>1 · rápido</option><option value="5" ${state.config.batchRuns == 5 ? 'selected' : ''}>5 · exploración</option><option value="15" ${state.config.batchRuns == 15 ? 'selected' : ''}>15 · comparativa</option><option value="30" ${state.config.batchRuns == 30 ? 'selected' : ''}>30 · robusto</option></select></div>
-          <div class="field"><label>Evento programado</label><select data-batch-crisis="type">${crisisOpts}</select></div>
-          <div class="field"><label>Año de inicio del evento</label><input type="number" min="1" max="45" value="${state.config.batchCrisis.year}" data-batch-crisis="year"></div>
-        </div>
-        ${prog}
-      </div>
-
-      <div class="card card-pad">
-        <div class="form-section-title"><h2>Exportar resultados</h2><span class="tiny-label">DATOS Y AUDITORÍA SFC</span></div>
-        <p class="field-hint" style="margin-bottom:12px">Exporta tanto el último experimento en lote como el historial vivo actual de los 6 mundos.</p>
-        <div class="quick-options">
-          <button class="quick-option" data-action="export-csv"><span>Series trimestrales y errores de balance</span><span>CSV ↓</span></button>
-          <button class="quick-option" data-action="export-json"><span>Resultados completos y semillas</span><span>JSON ↓</span></button>
-          <button class="quick-option" data-action="export-report"><span>Informe interpretativo completo</span><span>TXT ↓</span></button>
+      <div class="header-controls">
+        <div class="segmented">
+          <button class="seg-btn ${!isEcon ? 'active' : ''}" data-detail-mode="simple">Sencillo</button>
+          <button class="seg-btn ${isEcon ? 'active' : ''}" data-detail-mode="economist">Economista</button>
         </div>
       </div>
     </div>
 
-    <div class="card card-pad" style="margin-top:14px">
-      <div class="form-section-title"><h2>Resultados del lote</h2><span class="tiny-label">${state.batchResult ? `${state.batchResult.config.years} años · ${state.batchResult.config.runs} réplicas` : 'EN ESPERA'}</span></div>
-      ${resultSection}
+    <div class="kpi-strip">${kpis}</div>
+
+    <div class="subtab-bar">
+      <div class="segmented" role="tablist">
+        <button class="seg-btn ${state.societyTab === 'map' ? 'active' : ''}" data-society-tab="map">Mapa y Noticias</button>
+        <button class="seg-btn ${state.societyTab === 'governor' ? 'active' : ''}" data-society-tab="governor">Tomar Decisiones ${snap.governedByUser ? '★' : ''}</button>
+        <button class="seg-btn ${state.societyTab === 'agents' ? 'active' : ''}" data-society-tab="agents">Familias, Empresas y Bancos</button>
+      </div>
+      <button class="btn btn-secondary btn-sm" data-nav="observatory">← Ver los 6 mundos</button>
     </div>
+
+    ${tabContent}
   `;
 }
 
 // =========================================================================
-// VIEW 6: MODELO Y METODOLOGÍA
+// VIEW 3: COMPARAR Y DATOS (LIVE COMPARE + MONTE CARLO EXPERIMENTS)
+// =========================================================================
+function renderCompare() {
+  const isLive = state.compareTab === 'live';
+
+  let inner = '';
+  if (isLive) {
+    const metricOpts = Object.entries(CHART_METRICS)
+      .map(([k, v]) => `<option value="${k}" ${state.compareMetric === k ? 'selected' : ''}>${esc(v.label)}</option>`)
+      .join('');
+
+    const ranked = state.selected
+      .filter(id => state.snapshots.has(id))
+      .map(id => ({ systemId: id, snap: state.snapshots.get(id), score: weightedScore(state.snapshots.get(id).row, state.config.priorities) }))
+      .sort((a, b) => b.score - a.score);
+
+    inner = `
+      <div class="two-col">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Evolución comparada en vivo</h2>
+              <p>Las 6 sociedades sobre la misma línea temporal</p>
+            </div>
+            <select class="select-clean" id="compare-metric-picker">${metricOpts}</select>
+          </div>
+          <div class="legend-row">${renderLegend(ranked)}</div>
+          <div class="chart-box"><canvas id="live-compare-chart" aria-label="Gráfico comparativo"></canvas></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Según lo que tú valoras</h2>
+              <p>Ajusta abajo qué importa más para ti</p>
+            </div>
+          </div>
+          <div class="rank-list">
+            ${ranked.map(item => {
+              const m = sysMeta(item.systemId);
+              return `
+                <div class="rank-item">
+                  <span class="rank-name"><span class="swatch" style="background:${m.color}"></span>${esc(m.name)}${item.snap.governedByUser ? ' ★' : ''}</span>
+                  <div class="rank-track"><div class="rank-fill" style="width:${Math.max(4, Math.min(100, item.score))}%;background:${m.color}"></div></div>
+                  <span class="rank-score">${fmt(item.score, 0)}</span>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      </div>
+
+      <div class="card card-body" style="margin-top:18px">
+        <details>
+          <summary style="cursor:pointer;font-weight:700;font-size:14.5px">⚖ Personalizar tus prioridades sociales (qué pesa más en la puntuación)</summary>
+          <div class="slider-grid" style="margin-top:14px">
+            ${PRIORITIES.map(([k, lbl]) => {
+              const val = Number(state.config.priorities[k] ?? 1);
+              return `<div class="slider-field"><label>${lbl} <output data-priority-out="${k}">${fmt(val, 1)}</output></label><input type="range" min="0" max="3" step="0.1" value="${val}" data-priority="${k}"></div>`;
+            }).join('')}
+          </div>
+        </details>
+      </div>
+
+      <div class="card" style="margin-top:18px">
+        <div class="card-head">
+          <div><h2>Resumen cara a cara (Año ${state.year} · Trim. ${state.qInYear})</h2><p>Haz clic en cualquier fila para entrar en esa sociedad</p></div>
+          <div style="display:flex;gap:8px">
+            <button class="btn btn-secondary btn-sm" data-action="export-csv">CSV ↓</button>
+            <button class="btn btn-secondary btn-sm" data-action="export-report">Informe TXT ↓</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Sistema</th><th class="num">Nivel de vida</th><th class="num">Empleo</th><th class="num">Alquiler</th>
+                <th class="num">Desigualdad</th><th class="num">PIB real</th><th class="num">Inflación</th>
+                <th class="num">Deuda/PIB</th><th class="num">Auto.</th><th class="num">Recursos</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${ranked.map(item => {
+                const m = sysMeta(item.systemId);
+                const r = item.snap.row;
+                return `
+                  <tr data-zoom-system="${m.id}" style="cursor:pointer">
+                    <td><span class="swatch" style="background:${m.color}"></span><strong>${esc(m.name)}</strong>${item.snap.governedByUser ? ' ★' : ''}</td>
+                    <td class="num">${fmt(r.wellbeing, 0)}/100</td>
+                    <td class="num">${fmt(r.employment, 0)}%</td>
+                    <td class="num">${fmt(r.rentBurden, 0)}%</td>
+                    <td class="num">${fmt(r.giniIncome, 2)}</td>
+                    <td class="num">${fmt(r.realGdp, 0)}</td>
+                    <td class="num">${fmt(r.inflation, 1)}%</td>
+                    <td class="num">${fmt(r.debtRatio, 0)}%</td>
+                    <td class="num">${fmt(r.automationRate, 0)}%</td>
+                    <td class="num">${fmt(r.resources, 0)}%</td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  } else {
+    const crisisOpts = LAB_EVENTS.map(e =>
+      `<option value="${e.id}" ${state.config.batchCrisis.type === e.id ? 'selected' : ''}>${esc(e.name)}</option>`
+    ).join('');
+
+    const prog = state.batchRunning
+      ? `<div style="margin-top:14px;padding:14px;border-radius:12px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.3)">
+          <div style="display:flex;justify-content:space-between;font-size:13px"><strong>Simulando en segundo plano...</strong><span id="batch-numbers">${state.batchProgress.completed} / ${state.batchProgress.total}</span></div>
+          <div class="progress-bar"><div class="progress-fill" id="batch-fill" style="width:${state.batchProgress.total ? (state.batchProgress.completed / state.batchProgress.total) * 100 : 0}%"></div></div>
+          <div style="display:flex;justify-content:space-between;align-items:center"><small id="batch-status" style="color:var(--text-secondary)">${esc(state.batchProgress.system)} · réplica ${state.batchProgress.run}</small><button class="btn btn-danger btn-sm" data-action="cancel-batch">Cancelar</button></div>
+        </div>`
+      : '';
+
+    const resTable = state.batchResult
+      ? `
+        <div class="chart-box" style="margin-bottom:14px"><canvas id="batch-chart"></canvas></div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Sistema</th><th class="num">Nivel de vida</th><th class="num">PIB real (p05–p95)</th><th class="num">Paro</th><th class="num">Auto.</th><th class="num">Gini</th><th class="num">Deuda</th><th class="num">Reservas</th></tr>
+            </thead>
+            <tbody>
+              ${state.batchResult.systems.map(s => {
+                const m = sysMeta(s.systemId);
+                const g = k => s.metrics[k] ? s.metrics[k].mean : 0;
+                const gdp = s.metrics.realGdp;
+                return `
+                  <tr>
+                    <td><span class="swatch" style="background:${m.color}"></span><strong>${esc(m.name)}</strong></td>
+                    <td class="num">${fmt(g('wellbeing'), 1)}</td>
+                    <td class="num">${fmt(gdp.mean, 0)} <small style="color:var(--text-muted)">(${fmt(gdp.p05, 0)}–${fmt(gdp.p95, 0)})</small></td>
+                    <td class="num">${fmt(g('unemployment'), 1)}%</td>
+                    <td class="num">${fmt(g('automationRate'), 0)}%</td>
+                    <td class="num">${fmt(g('giniIncome'), 3)}</td>
+                    <td class="num">${fmt(g('debtRatio'), 0)}%</td>
+                    <td class="num">${fmt(g('resources'), 0)}%</td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      `
+      : '<div style="padding:26px;text-align:center;color:var(--text-muted)">Pulsa <strong>Ejecutar simulación rápida</strong> para comparar décadas enteras con múltiples semillas aleatorias.</div>';
+
+    inner = `
+      <div class="card card-body" style="margin-bottom:18px">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap">
+          <div>
+            <h2 style="margin:0 0 4px;font-size:18px">Simulación Rápida (Monte Carlo)</h2>
+            <p style="margin:0;font-size:13.5px;color:var(--text-secondary)">Corre varias décadas de golpe y repite el experimento con distintas semillas para ver resultados robustos y exportar datos.</p>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn btn-primary" data-action="run-batch" ${state.batchRunning ? 'disabled' : ''}>▶ Ejecutar simulación rápida</button>
+            <button class="btn btn-secondary" data-action="export-csv">CSV ↓</button>
+            <button class="btn btn-secondary" data-action="export-json">JSON ↓</button>
+            <button class="btn btn-secondary" data-action="export-report">Informe ↓</button>
+          </div>
+        </div>
+        <div class="form-grid" style="margin-top:16px">
+          <div class="field"><label>Años a simular</label><input type="number" min="2" max="50" value="${state.config.batchYears}" data-setup="batchYears"></div>
+          <div class="field"><label>Repeticiones (semillas)</label><select data-setup="batchRuns"><option value="1" ${state.config.batchRuns == 1 ? 'selected' : ''}>1 · prueba rápida</option><option value="5" ${state.config.batchRuns == 5 ? 'selected' : ''}>5 · estándar</option><option value="15" ${state.config.batchRuns == 15 ? 'selected' : ''}>15 · robusto</option></select></div>
+          <div class="field"><label>Crisis programada</label><select data-batch-crisis="type">${crisisOpts}</select></div>
+          <div class="field"><label>Año de la crisis</label><input type="number" min="1" max="45" value="${state.config.batchCrisis.year}" data-batch-crisis="year"></div>
+        </div>
+        ${prog}
+      </div>
+      <div class="card card-body">${resTable}</div>
+    `;
+  }
+
+  return `
+    <div class="view-header">
+      <div>
+        <span class="eyebrow">Análisis y Experimentos</span>
+        <h1>Compara resultados en igualdad de condiciones.</h1>
+        <p>Todos los sistemas parten del mismo país y viven los mismos eventos naturales, así las diferencias vienen únicamente de sus reglas.</p>
+      </div>
+      <div class="header-controls">
+        <div class="segmented">
+          <button class="seg-btn ${isLive ? 'active' : ''}" data-compare-tab="live">En vivo</button>
+          <button class="seg-btn ${!isLive ? 'active' : ''}" data-compare-tab="batch">Simulación rápida y Exportar</button>
+        </div>
+      </div>
+    </div>
+    ${inner}
+  `;
+}
+
+// =========================================================================
+// VIEW 4: CÓMO FUNCIONA EL MODELO (ACCESIBLE DESDE EL PIE)
 // =========================================================================
 function renderModel() {
   return `
-    <div class="page-head">
+    <div class="view-header">
       <div>
-        <p class="eyebrow">ARQUITECTURA DEL MOTOR · v${ENGINE_VERSION}</p>
-        <h1>Un motor socioeconómico transparente.</h1>
-        <p class="lede">Cada trimestre cierra contablemente el patrimonio de hogares, empresas, bancos, Estado y sector exterior, además de la conservación física de los 7 recursos en las 5 regiones.</p>
+        <span class="eyebrow">Transparencia · Motor v${ENGINE_VERSION}</span>
+        <h1>Cómo funciona esta simulación por dentro.</h1>
+        <p>Cada trimestre se simulan familias reales, empresas, bancos, viviendas, regiones, comercio exterior y política con contabilidad cerrada (sin dinero mágico).</p>
       </div>
+      <button class="btn btn-secondary" data-nav="observatory">← Volver a los 6 mundos</button>
     </div>
 
-    <div class="split">
-      <div class="card card-pad">
-        <div class="form-section-title"><h2>Módulos vivos en cada trimestre</h2></div>
-        <ul style="margin:0;padding-left:18px;color:#b2beb9;display:flex;flex-direction:column;gap:8px">
-          <li><strong>Demografía viva:</strong> envejecimiento, natalidad sensible a bienestar y vivienda, jubilación (65+), mortalidad ligada a salud, migración entre las 5 regiones y fuga/atracción de talento exterior.</li>
-          <li><strong>Mercado laboral real:</strong> vacantes por empresa y región, puja salarial, contratación/despido, reciclaje educativo y huelgas emergentes ante malestar social.</li>
-          <li><strong>Producción, I+D y cadenas input-output:</strong> 10 sectores interdependientes, 7 recursos finitos por región, automatización que surge orgánicamente cuando los salarios superan el coste tecnológico, startups y quiebras reales, y solver iterativo de balances materiales para Planificación IA.</li>
-          <li><strong>Vivienda, banca y crisis endógenas:</strong> precios y alquileres regionales, hipotecas, morosidad, contagio bancario, regla monetaria de tipos, rescates y economía abierta con tipo de cambio.</li>
-          <li><strong>Política y Modo Gobernante:</strong> legitimidad, cohesión social, ciclos electorales/revisión quinquenal y opción de intervención directa del usuario en cualquier momento.</li>
+    <div class="two-col" style="margin-bottom:18px">
+      <div class="card card-body">
+        <h2 style="margin:0 0 12px;font-size:17px">Qué ocurre cada trimestre</h2>
+        <ul style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:9px;color:var(--text-secondary);font-size:14px">
+          <li><strong style="color:var(--text)">Vida de las personas:</strong> nacen, estudian, buscan trabajo en empresas de su región, pagan alquiler o hipoteca, compran primero comida y energía, envejecen, se jubilan y pueden mudarse de región o emigrar.</li>
+          <li><strong style="color:var(--text)">Empresas y tecnología:</strong> nacen nuevas empresas, compiten en precios, deciden automatizar cuando les sale rentable y quiebran si acumulan pérdidas insostenibles.</li>
+          <li><strong style="color:var(--text)">Vivienda y bancos:</strong> si hay poca vivienda o crédito muy barato suben precios y alquileres; si familias o empresas no pueden pagar, los bancos sufren morosidad y pueden entrar en riesgo.</li>
+          <li><strong style="color:var(--text)">Política y sociedad:</strong> si sube el paro o la vivienda se vuelve inaccesible cae la confianza, estallan huelgas y cambian los ciclos electorales… salvo que actives el Modo Gobernante.</li>
         </ul>
       </div>
 
-      <div class="card card-pad">
-        <div class="form-section-title"><h2>Los 6 sistemas estructurales</h2></div>
+      <div class="card card-body">
+        <h2 style="margin:0 0 12px;font-size:17px">Los 6 sistemas explicados en sencillo</h2>
         <div style="display:flex;flex-direction:column;gap:10px">
           ${SYSTEMS.map(s => `
-            <div style="padding:9px 11px;border-radius:6px;background:#11181a;border-left:3px solid ${s.color}">
-              <strong style="color:#eff5ef">${esc(s.name)}</strong>
-              <p style="margin:3px 0;font-size:11.5px;color:#98a7a3">${esc(s.premise)}</p>
-              <small style="display:block;font-size:10.5px;color:#7ad0b8">Fortalezas: ${esc(s.strengths)}</small>
-              <small style="display:block;font-size:10.5px;color:#e38b82">Tensiones: ${esc(s.vulnerabilities)}</small>
+            <div style="padding:10px 12px;border-radius:10px;background:rgba(255,255,255,0.03);border-left:3px solid ${s.color}">
+              <strong style="font-size:14px">${esc(s.name)}</strong>
+              <p style="margin:3px 0 0;font-size:12.5px;color:var(--text-secondary)">${esc(s.premise)}</p>
             </div>
           `).join('')}
         </div>
       </div>
     </div>
 
-    <div class="card card-pad" style="margin-top:14px">
-      <div class="form-section-title"><h2>Catálogo de métricas verificadas</h2></div>
-      <div class="data-table-wrap">
+    <div class="card card-body">
+      <h2 style="margin:0 0 12px;font-size:17px">Glosario de indicadores</h2>
+      <div class="table-wrap">
         <table>
-          <thead><tr><th>Métrica</th><th>Grupo</th><th>Unidad</th><th>Definición</th></tr></thead>
+          <thead><tr><th>Indicador</th><th>Grupo</th><th>Qué mide</th></tr></thead>
           <tbody>
-            ${METRIC_CATALOG.map(m => `<tr><td><strong>${esc(m.name)}</strong></td><td>${esc(m.group)}</td><td>${esc(m.unit)}</td><td>${esc(m.formula)}</td></tr>`).join('')}
+            ${METRIC_CATALOG.map(m => `<tr><td><strong>${esc(m.name)}</strong></td><td>${esc(m.group)}</td><td style="white-space:normal">${esc(m.formula)}</td></tr>`).join('')}
           </tbody>
         </table>
       </div>
@@ -721,37 +759,106 @@ function renderModel() {
 }
 
 // =========================================================================
-// RENDER PIPELINE & 60FPS MAP LOOP
+// COUNTRY SETUP MODAL (CLEAN & PROGRESSIVE DISCLOSURE)
+// =========================================================================
+function renderSetupModal() {
+  const modalBody = document.getElementById('setup-modal-body');
+  if (!modalBody) return;
+  const arch = getArchetype(state.config.archetypeId);
+  const eff = { ...arch.profile, ...(state.config.initialOverrides || {}) };
+
+  const govOpts = '<option value="">Ninguno (los 6 evolucionan solos)</option>' +
+    SYSTEMS.map(s => `<option value="${s.id}" ${state.config.governorSystemId === s.id ? 'selected' : ''}>Empezar gobernando ${esc(s.name)}</option>`).join('');
+
+  modalBody.innerHTML = `
+    <div class="modal-head">
+      <div>
+        <h2>Elige qué tipo de país quieres simular</h2>
+        <p>Los 6 sistemas económicos empezarán desde exactamente este mismo punto de partida.</p>
+      </div>
+      <button class="close-btn" data-action="close-setup" aria-label="Cerrar">×</button>
+    </div>
+
+    <div class="archetype-grid">
+      ${ARCHETYPES.map(a => `
+        <button class="arch-card ${state.config.archetypeId === a.id ? 'selected' : ''}" data-pick-archetype="${a.id}">
+          <strong>${esc(a.name)}</strong>
+          <p>${esc(a.tagline)}</p>
+          <div class="arch-pills">
+            <span>Edad media ${a.profile.medianAge}</span>
+            <span>Deuda ${Math.round(a.profile.publicDebtToGdp * 100)}%</span>
+            <span>Recursos ${a.profile.resourceMultiplier}x</span>
+          </div>
+        </button>
+      `).join('')}
+    </div>
+
+    <details class="adv-accordion">
+      <summary>⚙ Ajustes avanzados (opcional: población, semilla, deuda inicial, sistemas activos...)</summary>
+      <div class="form-grid">
+        <div class="field"><label>Familias simuladas</label><input type="number" min="200" max="3000" step="100" value="${state.config.population}" data-setup="population"></div>
+        <div class="field"><label>Empresas iniciales</label><input type="number" min="20" max="120" step="5" value="${state.config.firms}" data-setup="firms"></div>
+        <div class="field"><label>Semilla aleatoria</label><input type="number" value="${state.config.seed}" data-setup="seed"></div>
+        <div class="field"><label>Info del Planificador IA</label>
+          <select data-setup="plannerMode">
+            <option value="imperfect" ${state.config.plannerMode === 'imperfect' ? 'selected' : ''}>Realista (con errores y retrasos)</option>
+            <option value="perfect" ${state.config.plannerMode === 'perfect' ? 'selected' : ''}>Perfecta actual (sin ver futuro)</option>
+          </select>
+        </div>
+        <div class="field"><label>Deuda inicial (% PIB)</label><input type="number" min="0" max="200" step="5" value="${Math.round(eff.publicDebtToGdp * 100)}" data-init-override="publicDebtToGdp" data-pct="1"></div>
+        <div class="field"><label>Automatización inicial (%)</label><input type="number" min="2" max="55" step="2" value="${Math.round(eff.initialAutomation * 100)}" data-init-override="initialAutomation" data-pct="1"></div>
+        <div class="field"><label>Modo Gobernante inicial</label><select data-setup="governorSystemId">${govOpts}</select></div>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:12px;margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">
+        ${SYSTEMS.map(s => `
+          <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px;cursor:pointer">
+            <input type="checkbox" style="accent-color:var(--accent)" data-system-toggle="${s.id}" ${state.selected.includes(s.id) ? 'checked' : ''}>
+            <span>${esc(s.name)}</span>
+          </label>
+        `).join('')}
+      </div>
+    </details>
+
+    <div style="display:flex;justify-content:flex-end;gap:10px">
+      <button class="btn btn-secondary" data-action="close-setup">Cancelar</button>
+      <button class="btn btn-primary" data-action="apply-setup">▶ Crear esta sociedad y empezar</button>
+    </div>
+  `;
+}
+
+function openSetupModal() {
+  renderSetupModal();
+  document.getElementById('setup-modal')?.classList.remove('hidden');
+}
+function closeSetupModal() {
+  document.getElementById('setup-modal')?.classList.add('hidden');
+}
+
+// =========================================================================
+// CANVAS RENDER & LOOP
 // =========================================================================
 function drawCanvases() {
   if (state.page === 'observatory') {
     document.querySelectorAll('canvas[data-spark]').forEach(canvas => {
       const id = canvas.dataset.spark;
-      const meta = sysMeta(id);
-      drawSparkline(canvas, state.histories.get(id) || [], state.sparkMetric, meta.color);
+      drawSparkline(canvas, state.histories.get(id) || [], state.detailMode === 'economist' ? 'realGdp' : 'wellbeing', sysMeta(id).color);
     });
   } else if (state.page === 'society') {
     const mapCanvas = document.getElementById('living-map-canvas');
     const snap = state.snapshots.get(state.focusedSystemId);
-    if (mapCanvas && snap) {
-      drawLivingMap(mapCanvas, snap, state.selectedRegionIdx, sysMeta(state.focusedSystemId).color);
-    }
+    if (mapCanvas && snap) drawLivingMap(mapCanvas, snap, state.selectedRegionIdx, sysMeta(state.focusedSystemId).color);
     const pyrCanvas = document.querySelector('canvas[data-pyramid]');
-    if (pyrCanvas && state.inspection && state.inspection.pyramid) {
-      drawAgePyramid(pyrCanvas, state.inspection.pyramid, sysMeta(state.focusedSystemId).color);
-    }
-  } else if (state.page === 'comparison') {
-    const chartCanvas = document.getElementById('live-compare-chart');
-    if (chartCanvas) {
-      const seriesList = state.selected
-        .filter(id => state.histories.has(id))
-        .map(id => ({ systemId: id, history: state.histories.get(id) }));
-      drawLineChart(chartCanvas, seriesList, state.compareMetric, state.config.priorities);
-    }
-  } else if (state.page === 'experiments' && state.batchResult) {
-    const batchCanvas = document.getElementById('batch-chart');
-    if (batchCanvas) {
-      drawLineChart(batchCanvas, state.batchResult.systems, 'realGdp', state.config.priorities);
+    if (pyrCanvas && state.inspection && state.inspection.pyramid) drawAgePyramid(pyrCanvas, state.inspection.pyramid, sysMeta(state.focusedSystemId).color);
+  } else if (state.page === 'compare') {
+    if (state.compareTab === 'live') {
+      const chartCanvas = document.getElementById('live-compare-chart');
+      if (chartCanvas) {
+        const seriesList = state.selected.filter(id => state.histories.has(id)).map(id => ({ systemId: id, history: state.histories.get(id) }));
+        drawLineChart(chartCanvas, seriesList, state.compareMetric, state.config.priorities);
+      }
+    } else if (state.batchResult) {
+      const batchCanvas = document.getElementById('batch-chart');
+      if (batchCanvas) drawLineChart(batchCanvas, state.batchResult.systems, 'wellbeing', state.config.priorities);
     }
   }
 }
@@ -759,14 +866,10 @@ function drawCanvases() {
 function renderPage() {
   const content = document.getElementById('content');
   if (!content) return;
-  let html = '';
-  if (state.page === 'observatory') html = renderObservatory();
-  else if (state.page === 'society') html = renderSocietyZoom();
-  else if (state.page === 'comparison') html = renderComparison();
-  else if (state.page === 'setup') html = renderSetup();
-  else if (state.page === 'experiments') html = renderExperiments();
-  else html = renderModel();
-  content.innerHTML = html;
+  if (state.page === 'observatory') content.innerHTML = renderObservatory();
+  else if (state.page === 'society') content.innerHTML = renderSocietyZoom();
+  else if (state.page === 'compare') content.innerHTML = renderCompare();
+  else content.innerHTML = renderModel();
   drawCanvases();
 }
 
@@ -779,20 +882,16 @@ function updateBatchProgress() {
   if (fill && state.batchProgress.total) fill.style.width = `${(state.batchProgress.completed / state.batchProgress.total) * 100}%`;
 }
 
-// Smooth animation loop for regional map flow particles
 function mapAnimationLoop() {
-  if (state.page === 'society') {
+  if (state.page === 'society' && state.societyTab === 'map') {
     const mapCanvas = document.getElementById('living-map-canvas');
     const snap = state.snapshots.get(state.focusedSystemId);
-    if (mapCanvas && snap) {
-      drawLivingMap(mapCanvas, snap, state.selectedRegionIdx, sysMeta(state.focusedSystemId).color);
-    }
+    if (mapCanvas && snap) drawLivingMap(mapCanvas, snap, state.selectedRegionIdx, sysMeta(state.focusedSystemId).color);
   }
   requestAnimationFrame(mapAnimationLoop);
 }
 requestAnimationFrame(mapAnimationLoop);
 
-// Build exportable result object from either batchResult or live histories
 function exportSource() {
   if (state.batchResult) return state.batchResult;
   const systems = state.selected.filter(id => state.histories.has(id)).map(id => {
@@ -816,12 +915,24 @@ function exportSource() {
 }
 
 // =========================================================================
-// EVENT DELEGATION
+// EVENTS
 // =========================================================================
 document.addEventListener('click', event => {
   const target = event.target;
+  const toolsMenu = document.getElementById('tools-menu');
 
-  // Map region click
+  // Close floating menu if clicking outside
+  if (toolsMenu && !toolsMenu.classList.contains('hidden') && !target.closest('.popover-wrap')) {
+    toolsMenu.classList.add('hidden');
+  }
+
+  // Close setup modal if clicking backdrop
+  if (target && target.id === 'setup-modal') {
+    closeSetupModal();
+    return;
+  }
+
+  // Map click
   if (target && target.id === 'living-map-canvas') {
     const hit = hitTestRegion(target, event.clientX, event.clientY);
     state.selectedRegionIdx = hit === state.selectedRegionIdx ? null : hit;
@@ -829,26 +940,40 @@ document.addEventListener('click', event => {
     return;
   }
 
-  const pageBtn = target.closest('[data-page], [data-page-link]');
-  if (pageBtn) {
+  const navBtn = target.closest('[data-nav]');
+  if (navBtn) {
     event.preventDefault();
-    state.page = pageBtn.dataset.page || pageBtn.dataset.pageLink;
+    state.page = navBtn.dataset.nav;
     updateChrome();
     renderPage();
     return;
   }
 
-  const speedBtn = target.closest('[data-speed]');
-  if (speedBtn) {
-    state.speed = Number(speedBtn.dataset.speed);
-    worker.postMessage({ type: 'SET_SPEED', speed: state.speed });
-    updateChrome();
+  const modeBtn = target.closest('[data-detail-mode]');
+  if (modeBtn) {
+    state.detailMode = modeBtn.dataset.detailMode;
+    persistConfig();
+    renderPage();
     return;
   }
 
-  const zoomBtn = target.closest('[data-zoom-system]');
-  if (zoomBtn) {
-    state.focusedSystemId = zoomBtn.dataset.zoomSystem;
+  const socTab = target.closest('[data-society-tab]');
+  if (socTab) {
+    state.societyTab = socTab.dataset.societyTab;
+    renderPage();
+    return;
+  }
+
+  const cmpTab = target.closest('[data-compare-tab]');
+  if (cmpTab) {
+    state.compareTab = cmpTab.dataset.compareTab;
+    renderPage();
+    return;
+  }
+
+  const zoomEl = target.closest('[data-zoom-system]');
+  if (zoomEl) {
+    state.focusedSystemId = zoomEl.dataset.zoomSystem;
     state.selectedRegionIdx = null;
     state.page = 'society';
     worker.postMessage({ type: 'SET_FOCUS', systemId: state.focusedSystemId });
@@ -866,44 +991,25 @@ document.addEventListener('click', event => {
     return;
   }
 
-  const quickGov = target.closest('[data-quick-governor]');
-  if (quickGov) {
-    const id = quickGov.dataset.quickGovernor;
-    const snap = state.snapshots.get(id);
-    if (snap && !snap.governedByUser) {
-      worker.postMessage({ type: 'TOGGLE_GOVERNOR', systemId: id, enabled: true });
-      toast('Modo Gobernante activado en ' + sysMeta(id).name + '.');
-    }
-    state.focusedSystemId = id;
-    state.page = 'society';
-    worker.postMessage({ type: 'SET_FOCUS', systemId: id });
-    updateChrome();
-    renderPage();
+  const injectBtn = target.closest('[data-inject]');
+  if (injectBtn) {
+    worker.postMessage({ type: 'INJECT_EVENT', eventType: injectBtn.dataset.inject, severity: 0.68 });
+    toolsMenu?.classList.add('hidden');
     return;
   }
 
   const govAction = target.closest('[data-governor-action]');
   if (govAction && !govAction.disabled) {
-    const actionId = govAction.dataset.governorAction;
-    const systemId = govAction.dataset.systemId;
-    worker.postMessage({ type: 'GOVERNOR_ACTION', systemId, actionId });
-    toast('Decisión aplicada en ' + sysMeta(systemId).name + '.');
+    worker.postMessage({ type: 'GOVERNOR_ACTION', systemId: govAction.dataset.systemId, actionId: govAction.dataset.governorAction });
+    toast('Medida aplicada en ' + sysMeta(govAction.dataset.systemId).name);
     return;
   }
 
   const newsBtn = target.closest('[data-news-filter]');
-  if (newsBtn) {
-    state.newsFilter = newsBtn.dataset.newsFilter;
-    renderPage();
-    return;
-  }
+  if (newsBtn) { state.newsFilter = newsBtn.dataset.newsFilter; renderPage(); return; }
 
   const inspBtn = target.closest('[data-inspector-tab]');
-  if (inspBtn) {
-    state.inspectorTab = inspBtn.dataset.inspectorTab;
-    renderPage();
-    return;
-  }
+  if (inspBtn) { state.inspectorTab = inspBtn.dataset.inspectorTab; renderPage(); return; }
 
   const selRegion = target.closest('[data-select-region]');
   if (selRegion) {
@@ -912,19 +1018,13 @@ document.addEventListener('click', event => {
     renderPage();
     return;
   }
-
-  if (target.closest('[data-clear-region]')) {
-    state.selectedRegionIdx = null;
-    renderPage();
-    return;
-  }
+  if (target.closest('[data-clear-region]')) { state.selectedRegionIdx = null; renderPage(); return; }
 
   const archBtn = target.closest('[data-pick-archetype]');
   if (archBtn) {
     state.config.archetypeId = archBtn.dataset.pickArchetype;
     state.config.initialOverrides = {};
-    persistConfig();
-    renderPage();
+    renderSetupModal();
     return;
   }
 
@@ -933,19 +1033,30 @@ document.addEventListener('click', event => {
     const act = actionBtn.dataset.action;
     if (act === 'toggle-play') {
       worker.postMessage({ type: state.playing ? 'PAUSE' : 'PLAY' });
+    } else if (act === 'cycle-speed') {
+      const nextIdx = (SPEEDS.indexOf(state.speed) + 1) % SPEEDS.length;
+      state.speed = SPEEDS[nextIdx];
+      worker.postMessage({ type: 'SET_SPEED', speed: state.speed });
+      updateChrome();
+    } else if (act === 'toggle-tools-menu') {
+      toolsMenu?.classList.toggle('hidden');
     } else if (act === 'step') {
       worker.postMessage({ type: 'STEP' });
+      toolsMenu?.classList.add('hidden');
     } else if (act === 'reset-worlds') {
       initSimulation();
-      toast('Los 6 mundos se han reiniciado desde el Año 1.');
-    } else if (act === 'inject-shock') {
-      const sel = document.getElementById('quick-shock-select');
-      if (sel) worker.postMessage({ type: 'INJECT_EVENT', eventType: sel.value, severity: 0.68 });
+      toolsMenu?.classList.add('hidden');
+      toast('Simulación reiniciada al Año 1.');
+    } else if (act === 'open-setup') {
+      openSetupModal();
+    } else if (act === 'close-setup') {
+      closeSetupModal();
     } else if (act === 'apply-setup') {
+      closeSetupModal();
       initSimulation();
       state.page = 'observatory';
       updateChrome();
-      toast('Nueva sociedad generada en los 6 sistemas.');
+      toast('Nueva sociedad creada en los 6 sistemas.');
     } else if (act === 'run-batch') {
       state.batchRunning = true;
       state.batchProgress = { completed: 0, total: state.config.batchRuns * state.selected.length, run: 1, system: '' };
@@ -953,37 +1064,29 @@ document.addEventListener('click', event => {
       worker.postMessage({
         type: 'RUN_BATCH',
         selected: state.selected,
-        config: {
-          ...state.config,
-          years: state.config.batchYears,
-          runs: state.config.batchRuns,
-          crisis: state.config.batchCrisis
-        }
+        config: { ...state.config, years: state.config.batchYears, runs: state.config.batchRuns, crisis: state.config.batchCrisis }
       });
     } else if (act === 'cancel-batch') {
       worker.postMessage({ type: 'CANCEL_BATCH' });
     } else if (act === 'export-csv') {
-      downloadFile('economic-systems-lab-v1.csv', resultToCsv(exportSource()), 'text/csv;charset=utf-8');
+      downloadFile('economic-systems-lab.csv', resultToCsv(exportSource()), 'text/csv;charset=utf-8');
     } else if (act === 'export-json') {
-      downloadFile('economic-systems-lab-v1.json', JSON.stringify(exportSource(), null, 2), 'application/json');
+      downloadFile('economic-systems-lab.json', JSON.stringify(exportSource(), null, 2), 'application/json');
     } else if (act === 'export-report') {
-      downloadFile('economic-systems-lab-v1-informe.txt', resultToReport(exportSource()), 'text/plain;charset=utf-8');
+      downloadFile('economic-systems-lab-informe.txt', resultToReport(exportSource()), 'text/plain;charset=utf-8');
     }
   }
 });
 
 document.addEventListener('change', event => {
   const el = event.target;
-  if (el.id === 'spark-metric-picker') {
-    state.sparkMetric = el.value;
-    drawCanvases();
-  } else if (el.id === 'compare-metric-picker') {
+  if (el.id === 'compare-metric-picker') {
     state.compareMetric = el.value;
     renderPage();
   } else if (el.dataset.toggleGovernor) {
     const id = el.dataset.toggleGovernor;
     worker.postMessage({ type: 'TOGGLE_GOVERNOR', systemId: id, enabled: el.checked });
-    toast(el.checked ? `Modo Gobernante activado en ${sysMeta(id).name}.` : `${sysMeta(id).name} vuelve a piloto automático.`);
+    toast(el.checked ? `Ahora gobiernas ${sysMeta(id).name}.` : `${sysMeta(id).name} vuelve a piloto automático.`);
   } else if (el.dataset.setup) {
     const k = el.dataset.setup;
     state.config[k] = el.type === 'number' ? Number(el.value) : el.value;
@@ -1015,11 +1118,11 @@ document.addEventListener('input', event => {
     if (out) out.textContent = fmt(el.value, 1);
     worker.postMessage({ type: 'UPDATE_PRIORITIES', priorities: state.config.priorities });
     persistConfig();
-    if (state.page === 'comparison') renderPage();
+    if (state.page === 'compare' && state.compareTab === 'live') renderPage();
   }
 });
 
 window.addEventListener('resize', () => drawCanvases());
 
-// Boot immediately with the 6 twin worlds ready at Year 1, Q1!
+// Boot immediately
 initSimulation();

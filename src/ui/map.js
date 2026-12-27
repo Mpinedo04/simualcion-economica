@@ -2,7 +2,7 @@ import { TRADE_ROUTES } from '../systems/archetypes.js';
 
 let animPhase = 0;
 
-export function drawLivingMap(canvas, snapshot, selectedRegionIdx = null, accentColor = '#6fc8b4') {
+export function drawLivingMap(canvas, snapshot, selectedRegionIdx = null, accentColor = '#34d399') {
   if (!canvas || !snapshot || !snapshot.regions) return;
   const bounds = canvas.getBoundingClientRect();
   if (bounds.width < 40 || bounds.height < 40) return;
@@ -17,50 +17,47 @@ export function drawLivingMap(canvas, snapshot, selectedRegionIdx = null, accent
   const regions = snapshot.regions;
   const ext = snapshot.external || { exports: 0, imports: 0, fxRate: 1, tradeBalance: 0 };
 
-  animPhase = (animPhase + 0.018) % 1;
+  animPhase = (animPhase + 0.012) % 1;
 
-  // 1. Background subtle topographic grid
-  ctx.clearRect(0, 0, w, h);
-  ctx.fillStyle = '#0d1416';
+  // 1. Deep ocean radial backdrop
+  const bg = ctx.createRadialGradient(w * 0.45, h * 0.48, 20, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
+  bg.addColorStop(0, '#0f1b2d');
+  bg.addColorStop(1, '#070b12');
+  ctx.fillStyle = bg;
   ctx.fillRect(0, 0, w, h);
 
-  ctx.strokeStyle = 'rgba(111, 200, 180, 0.045)';
-  ctx.lineWidth = 1;
-  const step = 36;
-  for (let gx = 0; gx < w; gx += step) {
-    ctx.beginPath();
-    ctx.moveTo(gx, 0);
-    ctx.lineTo(gx, h);
-    ctx.stroke();
-  }
-  for (let gy = 0; gy < h; gy += step) {
-    ctx.beginPath();
-    ctx.moveTo(0, gy);
-    ctx.lineTo(w, gy);
-    ctx.stroke();
+  // Subtle dot grid
+  ctx.fillStyle = 'rgba(148, 163, 184, 0.09)';
+  for (let gx = 24; gx < w; gx += 36) {
+    for (let gy = 24; gy < h; gy += 36) {
+      ctx.fillRect(gx, gy, 1.2, 1.2);
+    }
   }
 
-  // Stylized landmass silhouette polygon connecting regions
-  const padX = 48;
-  const padY = 34;
-  const rx = r => padX + r.x * (w - padX * 2 - 70);
-  const ry = r => padY + r.y * (h - padY * 2);
+  const padX = 64;
+  const padY = 48;
+  const rx = r => padX + r.x * (w - padX * 2 - 78);
+  const ry = r => padY + r.y * (h - padY * 2 - 18);
 
+  // Stylized multi-layered territory landmass
   ctx.save();
   ctx.beginPath();
-  ctx.moveTo(w * 0.08, h * 0.28);
-  ctx.bezierCurveTo(w * 0.25, h * 0.08, w * 0.68, h * 0.06, w * 0.80, h * 0.22);
-  ctx.bezierCurveTo(w * 0.86, h * 0.44, w * 0.85, h * 0.72, w * 0.74, h * 0.84);
-  ctx.bezierCurveTo(w * 0.50, h * 0.94, w * 0.16, h * 0.89, w * 0.10, h * 0.68);
+  ctx.moveTo(w * 0.08, h * 0.30);
+  ctx.bezierCurveTo(w * 0.24, h * 0.07, w * 0.66, h * 0.06, w * 0.79, h * 0.23);
+  ctx.bezierCurveTo(w * 0.85, h * 0.45, w * 0.83, h * 0.72, w * 0.72, h * 0.85);
+  ctx.bezierCurveTo(w * 0.48, h * 0.94, w * 0.16, h * 0.88, w * 0.10, h * 0.68);
   ctx.closePath();
-  ctx.fillStyle = 'rgba(26, 40, 43, 0.72)';
+  const landGrad = ctx.createLinearGradient(0, h * 0.1, w * 0.8, h * 0.9);
+  landGrad.addColorStop(0, 'rgba(30, 46, 70, 0.52)');
+  landGrad.addColorStop(1, 'rgba(17, 27, 44, 0.66)');
+  ctx.fillStyle = landGrad;
   ctx.fill();
-  ctx.strokeStyle = 'rgba(120, 175, 165, 0.22)';
-  ctx.lineWidth = 1.4;
+  ctx.strokeStyle = 'rgba(125, 211, 252, 0.20)';
+  ctx.lineWidth = 1.5;
   ctx.stroke();
   ctx.restore();
 
-  // 2. Trade & Migration routes between regions
+  // 2. Curved glowing trade & migration corridors
   let maxTrade = 1;
   for (const r of regions) {
     for (const v of r.tradeOut || []) if (v > maxTrade) maxTrade = v;
@@ -70,10 +67,11 @@ export function drawLivingMap(canvas, snapshot, selectedRegionIdx = null, accent
     const ra = regions[a];
     const rb = regions[b];
     if (!ra || !rb) continue;
-    const x1 = rx(ra);
-    const y1 = ry(ra);
-    const x2 = rx(rb);
-    const y2 = ry(rb);
+    const x1 = rx(ra), y1 = ry(ra);
+    const x2 = rx(rb), y2 = ry(rb);
+    const mx = (x1 + x2) / 2;
+    const my = (y1 + y2) / 2 - 16;
+
     const tradeAB = (ra.tradeOut && ra.tradeOut[b]) || 0;
     const tradeBA = (rb.tradeOut && rb.tradeOut[a]) || 0;
     const totalTrade = tradeAB + tradeBA;
@@ -81,89 +79,90 @@ export function drawLivingMap(canvas, snapshot, selectedRegionIdx = null, accent
 
     ctx.beginPath();
     ctx.moveTo(x1, y1);
-    ctx.lineTo(x2, y2);
-    ctx.strokeStyle = `rgba(125, 185, 178, ${0.12 + strength * 0.34})`;
-    ctx.lineWidth = 1 + strength * 2.4;
+    ctx.quadraticCurveTo(mx, my, x2, y2);
+    ctx.strokeStyle = `rgba(148, 163, 184, ${0.12 + strength * 0.28})`;
+    ctx.lineWidth = 1.2 + strength * 2.2;
     ctx.stroke();
 
-    // Animated trade flow particles
+    // Glowing trade particle along quadratic bezier
     if (totalTrade > 10) {
-      const forward = tradeAB >= tradeBA;
-      const sx = forward ? x1 : x2;
-      const sy = forward ? y1 : y2;
-      const ex = forward ? x2 : x1;
-      const ey = forward ? y2 : y1;
-      const dots = Math.max(1, Math.min(3, Math.ceil(strength * 3)));
+      const fwd = tradeAB >= tradeBA;
+      const sx = fwd ? x1 : x2, sy = fwd ? y1 : y2;
+      const ex = fwd ? x2 : x1, ey = fwd ? y2 : y1;
+      const dots = Math.max(1, Math.min(3, Math.ceil(strength * 2.6)));
       for (let d = 0; d < dots; d += 1) {
         const t = (animPhase + d / dots) % 1;
-        const px = sx + (ex - sx) * t;
-        const py = sy + (ey - sy) * t;
+        const u = 1 - t;
+        const px = u * u * sx + 2 * u * t * mx + t * t * ex;
+        const py = u * u * sy + 2 * u * t * my + t * t * ey;
         ctx.beginPath();
         ctx.fillStyle = accentColor;
-        ctx.arc(px, py, 2.3 + strength * 1.3, 0, Math.PI * 2);
+        ctx.shadowColor = accentColor;
+        ctx.shadowBlur = 8;
+        ctx.arc(px, py, 2.4 + strength * 1.2, 0, Math.PI * 2);
         ctx.fill();
+        ctx.shadowBlur = 0;
       }
     }
 
-    // Animated migration dot if citizens moved along this corridor
     const migAB = (ra.migrationOut && ra.migrationOut[b]) || 0;
     const migBA = (rb.migrationOut && rb.migrationOut[a]) || 0;
     if (migAB + migBA > 0) {
       const fwd = migAB >= migBA;
-      const t = (animPhase * 1.4 + 0.3) % 1;
-      const mx = (fwd ? x1 : x2) + ((fwd ? x2 : x1) - (fwd ? x1 : x2)) * t;
-      const my = (fwd ? y1 : y2) + ((fwd ? y2 : y1) - (fwd ? y1 : y2)) * t;
+      const sx = fwd ? x1 : x2, sy = fwd ? y1 : y2;
+      const ex = fwd ? x2 : x1, ey = fwd ? y2 : y1;
+      const t = (animPhase * 1.35 + 0.35) % 1;
+      const u = 1 - t;
+      const px = u * u * sx + 2 * u * t * mx + t * t * ex;
+      const py = u * u * sy + 2 * u * t * my + t * t * ey;
       ctx.beginPath();
-      ctx.fillStyle = '#7dd3fc';
-      ctx.arc(mx, my, 3.0, 0, Math.PI * 2);
+      ctx.fillStyle = '#38bdf8';
+      ctx.arc(px, py, 3.2, 0, Math.PI * 2);
       ctx.fill();
     }
   }
 
-  // 3. International Port / Rest of World connection (from region 3: Costa/Puerto)
+  // 3. Sea lane to Rest of World
   const portRegion = regions[3];
-  const worldNodeX = w - 42;
-  const worldNodeY = h * 0.66;
+  const worldX = w - 48;
+  const worldY = h * 0.64;
   if (portRegion) {
-    const px = rx(portRegion);
-    const py = ry(portRegion);
+    const px = rx(portRegion), py = ry(portRegion);
     ctx.beginPath();
-    ctx.setLineDash([4, 4]);
+    ctx.setLineDash([5, 5]);
     ctx.moveTo(px, py);
-    ctx.lineTo(worldNodeX, worldNodeY);
-    ctx.strokeStyle = ext.tradeBalance >= 0 ? 'rgba(111, 200, 180, 0.55)' : 'rgba(243, 160, 91, 0.55)';
-    ctx.lineWidth = 1.6;
+    ctx.lineTo(worldX, worldY);
+    ctx.strokeStyle = ext.tradeBalance >= 0 ? 'rgba(52, 211, 153, 0.55)' : 'rgba(251, 191, 36, 0.55)';
+    ctx.lineWidth = 1.8;
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Moving cargo particle
     const exporting = ext.exports >= ext.imports;
     const t = animPhase;
-    const cx = (exporting ? px : worldNodeX) + ((exporting ? worldNodeX : px) - (exporting ? px : worldNodeX)) * t;
-    const cy = (exporting ? py : worldNodeY) + ((exporting ? worldNodeY : py) - (exporting ? py : worldNodeY)) * t;
+    const cx = (exporting ? px : worldX) + ((exporting ? worldX : px) - (exporting ? px : worldX)) * t;
+    const cy = (exporting ? py : worldY) + ((exporting ? worldY : py) - (exporting ? py : worldY)) * t;
     ctx.beginPath();
-    ctx.fillStyle = exporting ? '#6fc8b4' : '#f3a05b';
-    ctx.arc(cx, cy, 3, 0, Math.PI * 2);
+    ctx.fillStyle = exporting ? '#34d399' : '#fbbf24';
+    ctx.arc(cx, cy, 3.4, 0, Math.PI * 2);
     ctx.fill();
 
-    // Rest of World badge
     ctx.beginPath();
-    ctx.arc(worldNodeX, worldNodeY, 17, 0, Math.PI * 2);
-    ctx.fillStyle = '#152024';
+    ctx.arc(worldX, worldY, 22, 0, Math.PI * 2);
+    ctx.fillStyle = '#111a2b';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(155, 195, 210, 0.45)';
-    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.45)';
+    ctx.lineWidth = 1.5;
     ctx.stroke();
-    ctx.fillStyle = '#c4d8d6';
-    ctx.font = 'bold 9px "DM Mono", Consolas, monospace';
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = '700 9.5px "Plus Jakarta Sans", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('MUNDO', worldNodeX, worldNodeY - 2);
-    ctx.fillStyle = '#7e9593';
-    ctx.font = '8.5px "DM Mono", Consolas, monospace';
-    ctx.fillText('FX ' + Number(ext.fxRate || 1).toFixed(2), worldNodeX, worldNodeY + 9);
+    ctx.fillText('EXTERIOR', worldX, worldY - 2);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '600 9.5px "JetBrains Mono", monospace';
+    ctx.fillText('FX ' + Number(ext.fxRate || 1).toFixed(2), worldX, worldY + 11);
   }
 
-  // 4. Region urban nodes, stress halos, firms & labels
+  // 4. Region Nodes with crisp pills
   const totalPop = Math.max(1, regions.reduce((s, r) => s + r.population, 0));
   const hitTargets = [];
 
@@ -171,81 +170,76 @@ export function drawLivingMap(canvas, snapshot, selectedRegionIdx = null, accent
     const cx = rx(r);
     const cy = ry(r);
     const popShare = r.population / totalPop;
-    const radius = 18 + popShare * 44;
+    const radius = 20 + popShare * 42;
     const isSelected = selectedRegionIdx === r.index;
-    hitTargets.push({ index: r.index, cx, cy, radius: radius + 12 });
+    hitTargets.push({ index: r.index, cx, cy, radius: radius + 14 });
 
-    // Stress halo (unrest, water stress, or housing crunch)
     const rentBurden = (r.rentPrice / Math.max(40, r.avgWage)) * 100;
-    const danger = r.unrest > 35 || r.waterStress > 70 || rentBurden > 42 || r.bankruptcies > 0;
-    if (danger) {
+    const hasAlert = r.unrest > 35 || r.waterStress > 70 || rentBurden > 42 || r.bankruptcies > 0;
+    if (hasAlert) {
       const pulse = 0.5 + 0.5 * Math.sin(animPhase * Math.PI * 2);
       ctx.beginPath();
-      ctx.arc(cx, cy, radius + 6 + pulse * 5, 0, Math.PI * 2);
-      ctx.strokeStyle = `rgba(235, 108, 108, ${0.28 + pulse * 0.35})`;
-      ctx.lineWidth = 2;
+      ctx.arc(cx, cy, radius + 7 + pulse * 6, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(251, 113, 133, ${0.24 + pulse * 0.36})`;
+      ctx.lineWidth = 2.2;
       ctx.stroke();
     }
 
-    // Selected highlight ring
     if (isSelected) {
       ctx.beginPath();
       ctx.arc(cx, cy, radius + 5, 0, Math.PI * 2);
       ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 2.4;
       ctx.stroke();
     }
 
-    // Main region circle
-    const grad = ctx.createRadialGradient(cx - radius * 0.25, cy - radius * 0.25, 3, cx, cy, radius);
-    grad.addColorStop(0, r.color + 'cc');
-    grad.addColorStop(1, r.color + '33');
+    // Soft glass node fill
+    const grad = ctx.createRadialGradient(cx - radius * 0.3, cy - radius * 0.3, 2, cx, cy, radius);
+    grad.addColorStop(0, r.color + 'dd');
+    grad.addColorStop(1, r.color + '30');
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
     ctx.fillStyle = grad;
     ctx.fill();
     ctx.strokeStyle = r.color;
-    ctx.lineWidth = isSelected ? 2.5 : 1.5;
+    ctx.lineWidth = isSelected ? 2.5 : 1.6;
     ctx.stroke();
 
-    // Small dots around perimeter representing active firms
-    const firmDots = Math.min(14, r.activeFirms || 0);
-    for (let f = 0; f < firmDots; f += 1) {
-      const ang = (f / Math.max(1, firmDots)) * Math.PI * 2 - Math.PI / 2;
-      const fx = cx + Math.cos(ang) * (radius - 5);
-      const fy = cy + Math.sin(ang) * (radius - 5);
-      ctx.beginPath();
-      ctx.fillStyle = '#e8f3f0';
-      ctx.arc(fx, fy, 1.8, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Region name inside node & crisp dark pill below node (zero overlap with firm perimeter dots)
+    // Region name inside
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#f2faf8';
-    ctx.font = 'bold 11px system-ui, -apple-system, sans-serif';
-    ctx.fillText(r.short, cx, cy + 3);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 12px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(r.short, cx, cy + 4);
 
-    const tagY = cy + radius + 15;
-    const line1 = `${r.population} hog · ${r.activeFirms} emp`;
-    const line2 = `Paro ${r.unemployment.toFixed(0)}% · Alq ${rentBurden.toFixed(0)}%`;
-    ctx.fillStyle = 'rgba(13, 20, 22, 0.86)';
-    ctx.fillRect(cx - 56, tagY - 10, 112, 26);
-    ctx.strokeStyle = 'rgba(65, 92, 92, 0.55)';
+    // Rounded glass badge below node
+    const pillW = 128;
+    const pillH = 30;
+    const px = cx - pillW / 2;
+    const py = cy + radius + 8;
+    ctx.fillStyle = 'rgba(11, 17, 29, 0.88)';
+    ctx.beginPath();
+    ctx.roundRect(px, py, pillW, pillH, 8);
+    ctx.fill();
+    ctx.strokeStyle = isSelected ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.12)';
     ctx.lineWidth = 1;
-    ctx.strokeRect(cx - 56, tagY - 10, 112, 26);
-    ctx.fillStyle = '#d3e3df';
-    ctx.font = '9px "DM Mono", Consolas, monospace';
-    ctx.fillText(line1, cx, tagY);
-    ctx.fillStyle = rentBurden > 40 ? '#f3a05b' : '#8aa29d';
-    ctx.fillText(line2, cx, tagY + 11);
+    ctx.stroke();
+
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = '600 10px "JetBrains Mono", monospace';
+    ctx.fillText(`${r.population} hog · ${r.activeFirms} emp`, cx, py + 12);
+    ctx.fillStyle = rentBurden > 40 ? '#fbbf24' : '#94a3b8';
+    ctx.fillText(`Paro ${r.unemployment.toFixed(0)}% · Alq ${rentBurden.toFixed(0)}%`, cx, py + 24);
   }
 
-  // Legend top-left
+  // Clean legend top-left
   ctx.textAlign = 'left';
-  ctx.font = '9.5px "DM Mono", Consolas, monospace';
-  ctx.fillStyle = '#7e938f';
-  ctx.fillText('● Comercio   ● Migración   ○ Alerta local (clic en región para inspeccionar)', 12, 16);
+  ctx.fillStyle = 'rgba(11, 17, 29, 0.78)';
+  ctx.beginPath();
+  ctx.roundRect(12, 10, 326, 26, 8);
+  ctx.fill();
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '500 11px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText('● Comercio   ● Migración   ○ Alerta   (clic en una región)', 22, 27);
 
   canvas._regionHitTargets = hitTargets;
 }

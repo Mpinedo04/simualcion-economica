@@ -3,99 +3,106 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#101719">
-  <meta name="description" content="Laboratorio vivo basado en agentes para observar cómo evoluciona una misma sociedad bajo seis sistemas económicos reales.">
-  <title>Economic Systems Lab v1.0 — Simulación Socioeconómica Viva</title>
+  <meta name="theme-color" content="#090d14">
+  <meta name="description" content="Observa cómo evoluciona una misma sociedad bajo seis sistemas económicos distintos en tiempo real.">
+  <title>Economic Systems Lab — Simulador de Sociedades Vivas</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/styles.css">
   <script type="module">
     import('/src/main.js').catch(error => {
       console.error('No se pudo iniciar Economic Systems Lab:', error);
       const content = document.getElementById('content');
-      const message = document.createElement('div');
-      message.className = 'notice warning';
-      message.setAttribute('role', 'alert');
-      message.textContent = 'No se pudo iniciar la interfaz. Error: ' + (error?.message || String(error));
-      content.replaceChildren(message);
+      content.innerHTML = '<div class="banner banner-danger">No se pudo iniciar la aplicación: ' + String(error?.message || error) + '</div>';
     });
   </script>
 </head>
 <body>
-  <div class="app-shell">
-    <aside class="sidebar">
-      <a class="brand" href="/" aria-label="Economic Systems Lab">
-        <span class="brand-mark"><i></i><i></i><i></i><i></i></span>
-        <span class="brand-copy"><strong>ECONOMIC</strong><small>SYSTEMS LAB v1.0</small></span>
-      </a>
-      <div class="workspace-label">OBSERVATORIO VIVO <span class="live-dot" id="sidebar-live-dot"></span></div>
-      <nav id="main-nav" class="nav-list" aria-label="Navegación principal">
-        <button class="nav-item active" data-page="observatory"><span class="nav-icon">◫</span><span>Observatorio 6 Mundos</span><span class="nav-count">06</span></button>
-        <button class="nav-item" data-page="society"><span class="nav-icon">◎</span><span>Zoom de Sociedad</span></button>
-        <button class="nav-item" data-page="comparison"><span class="nav-icon">⇄</span><span>Comparador en Vivo</span></button>
-        <div class="nav-caption">CONFIGURACIÓN Y CIENCIA</div>
-        <button class="nav-item" data-page="setup"><span class="nav-icon">◈</span><span>Sociedad Inicial</span></button>
-        <button class="nav-item" data-page="experiments"><span class="nav-icon">⏣</span><span>Experimentos / Lote</span></button>
-        <button class="nav-item" data-page="model"><span class="nav-icon">⌑</span><span>Modelo y Metodología</span></button>
-      </nav>
-      <div class="sidebar-bottom">
-        <div class="sidebar-note">
-          <span class="note-symbol">⚡</span>
-          <span>
-            <strong id="sidebar-archetype-name">País Industrializado Maduro</strong>
-            <small>6 mundos gemelos · Web Worker</small>
+  <div class="ambient-bg" aria-hidden="true"></div>
+
+  <div class="app-frame">
+    <header class="app-header">
+      <div class="header-left">
+        <a class="brand-lockup" href="/" data-nav="observatory" aria-label="Inicio">
+          <span class="brand-emblem"><span></span><span></span><span></span><span></span></span>
+          <span class="brand-text">
+            <strong>Economic Lab</strong>
+            <small>Sociedades Vivas</small>
           </span>
+        </a>
+        <button class="country-pill" id="header-archetype-btn" data-action="open-setup" title="Cambiar el tipo de país inicial o reiniciar parámetros">
+          <span class="pill-dot"></span>
+          <span id="header-archetype-name">País Industrializado Maduro</span>
+          <span class="pill-caret">▾</span>
+        </button>
+      </div>
+
+      <nav class="primary-nav" aria-label="Secciones principales">
+        <button class="nav-pill active" data-nav="observatory">6 Mundos</button>
+        <button class="nav-pill" data-nav="society">Explorar Sociedad</button>
+        <button class="nav-pill" data-nav="compare">Comparar y Datos</button>
+      </nav>
+
+      <div class="header-right">
+        <div class="time-dock" id="time-dock">
+          <button class="play-btn" id="btn-play-toggle" data-action="toggle-play" aria-label="Iniciar o pausar simulación">
+            <span id="play-icon">▶</span>
+            <span id="play-label">Simular</span>
+          </button>
+          <div class="clock-readout" title="Tiempo transcurrido">
+            <strong id="clock-label">Año 1 · T1</strong>
+            <span id="clock-status">En pausa</span>
+          </div>
+          <button class="speed-cycle" id="btn-speed-cycle" data-action="cycle-speed" title="Cambiar velocidad de simulación">4x</button>
         </div>
-        <div class="user-stamp">
-          <div class="avatar">ES</div>
-          <div><strong>Economic Lab</strong><small>SFC-ABM · v1.0.0</small></div>
-          <span class="more">•••</span>
+
+        <div class="popover-wrap">
+          <button class="icon-pill" id="btn-tools-menu" data-action="toggle-tools-menu" title="Inyectar evento, avanzar 1 trimestre o reiniciar">
+            ⚡ <span class="hide-sm">Acciones</span>
+          </button>
+          <div class="floating-menu hidden" id="tools-menu" role="menu">
+            <div class="menu-section">
+              <span class="menu-label">Control fino</span>
+              <div class="menu-row">
+                <button class="menu-btn" data-action="step">⏭ Avanzar 1 trimestre</button>
+                <button class="menu-btn" data-action="reset-worlds">↺ Reiniciar al Año 1</button>
+              </div>
+            </div>
+            <div class="menu-divider"></div>
+            <div class="menu-section">
+              <span class="menu-label">Provocar evento en los 6 mundos</span>
+              <div class="menu-grid">
+                <button class="menu-btn" data-inject="energy">⚡ Crisis energética</button>
+                <button class="menu-btn" data-inject="financial">📉 Crisis financiera</button>
+                <button class="menu-btn" data-inject="climate">🌵 Sequía extrema</button>
+                <button class="menu-btn" data-inject="technology">🤖 Salto de IA</button>
+                <button class="menu-btn" data-inject="pandemic">🏥 Pandemia</button>
+                <button class="menu-btn" data-inject="institutional">📡 Fallo logístico</button>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
-    </aside>
+    </header>
 
-    <main class="main-area">
-      <header class="topbar topbar-live">
-        <div class="topbar-left">
-          <div class="breadcrumbs"><span>OBSERVATORIO</span><b>/</b><strong id="page-breadcrumb">6 MUNDOS EN PARALELO</strong></div>
-          <div class="live-clock" id="live-clock" title="Tiempo transcurrido en los 6 mundos gemelos">
-            <span class="live-dot" id="clock-dot"></span>
-            <strong id="clock-label">AÑO 1 · T1</strong>
-            <small id="clock-status">PAUSADO</small>
-          </div>
-        </div>
-        <div class="topbar-controls">
-          <div class="transport-group" role="group" aria-label="Controles de tiempo">
-            <button class="button button-primary button-small" id="btn-play-toggle" data-action="toggle-play">▷ Iniciar</button>
-            <button class="button button-ghost button-small" data-action="step" title="Avanzar exactamente 1 trimestre">+1 Trim.</button>
-          </div>
-          <div class="speed-group" role="group" aria-label="Velocidad de simulación">
-            <button class="speed-btn" data-speed="1">1x</button>
-            <button class="speed-btn active" data-speed="4">4x</button>
-            <button class="speed-btn" data-speed="12">12x</button>
-            <button class="speed-btn" data-speed="50">50x</button>
-          </div>
-          <div class="shock-injector">
-            <select id="quick-shock-select" aria-label="Evento común de laboratorio">
-              <option value="energy">⚡ Shock energético</option>
-              <option value="financial">📉 Crisis financiera</option>
-              <option value="climate">🌵 Sequía extrema</option>
-              <option value="technology">🤖 Salto de IA</option>
-              <option value="pandemic">🏥 Pandemia</option>
-              <option value="institutional">📡 Fallo de info</option>
-            </select>
-            <button class="button button-ghost button-small" data-action="inject-shock" title="Aplicar evento histórico común a los 6 mundos">Inyectar</button>
-          </div>
-          <button class="icon-button" data-action="reset-worlds" title="Reiniciar los 6 mundos desde el año 1">↺</button>
-        </div>
-      </header>
+    <main id="content" class="app-main" aria-live="polite"></main>
 
-      <section id="content" class="content-area" aria-live="polite"></section>
-
-      <footer class="page-footer">
-        <span>ECONOMIC SYSTEMS LAB <b>·</b> MOTOR TRIMESTRAL SFC-ABM v1.0</span>
-        <span>Contabilidad monetaria y física cerrada · <a href="#" data-page-link="model">Ver supuestos y arquitectura ↗</a></span>
-      </footer>
-    </main>
+    <footer class="app-footer">
+      <span>Economic Systems Lab v1.0 · Simulación experimental basada en agentes (contabilidad cerrada)</span>
+      <div class="footer-links">
+        <button class="text-link" data-action="open-setup">Cambiar país inicial</button>
+        <span>·</span>
+        <button class="text-link" data-nav="model">Cómo funciona el modelo</button>
+      </div>
+    </footer>
   </div>
+
+  <!-- Modal limpio para elegir país inicial y ajustes -->
+  <div class="modal-backdrop hidden" id="setup-modal" role="dialog" aria-modal="true" aria-label="Configurar sociedad inicial">
+    <div class="modal-panel" id="setup-modal-body"></div>
+  </div>
+
   <div id="toast-region" class="toast-region" aria-live="polite"></div>
 </body>
 </html>
