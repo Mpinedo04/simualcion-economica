@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101719">
-  <meta name="description" content="Laboratorio local para simular y comparar sistemas económicos bajo condiciones comunes.">
-  <title>Economic Systems Lab</title>
+  <meta name="description" content="Laboratorio vivo basado en agentes para observar cómo evoluciona una misma sociedad bajo seis sistemas económicos reales.">
+  <title>Economic Systems Lab v1.0 — Simulación Socioeconómica Viva</title>
   <link rel="stylesheet" href="/styles.css">
   <script type="module">
     import('/src/main.js').catch(error => {
@@ -24,40 +24,76 @@
     <aside class="sidebar">
       <a class="brand" href="/" aria-label="Economic Systems Lab">
         <span class="brand-mark"><i></i><i></i><i></i><i></i></span>
-        <span class="brand-copy"><strong>ECONOMIC</strong><small>SYSTEMS LAB</small></span>
+        <span class="brand-copy"><strong>ECONOMIC</strong><small>SYSTEMS LAB v1.0</small></span>
       </a>
-      <div class="workspace-label">LABORATORIO <span class="live-dot"></span></div>
+      <div class="workspace-label">OBSERVATORIO VIVO <span class="live-dot" id="sidebar-live-dot"></span></div>
       <nav id="main-nav" class="nav-list" aria-label="Navegación principal">
-        <button class="nav-item active" data-page="overview"><span class="nav-icon">◫</span><span>Visión general</span></button>
-        <button class="nav-item" data-page="simulation"><span class="nav-icon">▷</span><span>Simulación</span></button>
-        <button class="nav-item" data-page="comparison"><span class="nav-icon">⇄</span><span>Comparador</span></button>
-        <div class="nav-caption">ECONOMÍA</div>
-        <button class="nav-item" data-page="systems"><span class="nav-icon">◈</span><span>Sistemas</span><span class="nav-count">06</span></button>
-        <button class="nav-item" data-page="resources"><span class="nav-icon">◌</span><span>Recursos y sectores</span></button>
-        <button class="nav-item" data-page="automation"><span class="nav-icon">⌘</span><span>Automatización</span></button>
-        <button class="nav-item" data-page="inequality"><span class="nav-icon">≋</span><span>Distribución</span></button>
-        <button class="nav-item" data-page="planner"><span class="nav-icon">⟡</span><span>Planificación IA</span></button>
-        <div class="nav-caption">INVESTIGACIÓN</div>
-        <button class="nav-item" data-page="experiments"><span class="nav-icon">⏣</span><span>Experimentos</span></button>
-        <button class="nav-item" data-page="model"><span class="nav-icon">⌑</span><span>Modelo y métodos</span></button>
+        <button class="nav-item active" data-page="observatory"><span class="nav-icon">◫</span><span>Observatorio 6 Mundos</span><span class="nav-count">06</span></button>
+        <button class="nav-item" data-page="society"><span class="nav-icon">◎</span><span>Zoom de Sociedad</span></button>
+        <button class="nav-item" data-page="comparison"><span class="nav-icon">⇄</span><span>Comparador en Vivo</span></button>
+        <div class="nav-caption">CONFIGURACIÓN Y CIENCIA</div>
+        <button class="nav-item" data-page="setup"><span class="nav-icon">◈</span><span>Sociedad Inicial</span></button>
+        <button class="nav-item" data-page="experiments"><span class="nav-icon">⏣</span><span>Experimentos / Lote</span></button>
+        <button class="nav-item" data-page="model"><span class="nav-icon">⌑</span><span>Modelo y Metodología</span></button>
       </nav>
       <div class="sidebar-bottom">
-        <div class="sidebar-note"><span class="note-symbol">◎</span><span><strong>Entorno compartido</strong><small>Mismos recursos y perturbaciones</small></span></div>
-        <div class="user-stamp"><div class="avatar">ES</div><div><strong>Economic Lab</strong><small>LOCAL · v0.2.0</small></div><span class="more">•••</span></div>
+        <div class="sidebar-note">
+          <span class="note-symbol">⚡</span>
+          <span>
+            <strong id="sidebar-archetype-name">País Industrializado Maduro</strong>
+            <small>6 mundos gemelos · Web Worker</small>
+          </span>
+        </div>
+        <div class="user-stamp">
+          <div class="avatar">ES</div>
+          <div><strong>Economic Lab</strong><small>SFC-ABM · v1.0.0</small></div>
+          <span class="more">•••</span>
+        </div>
       </div>
     </aside>
 
     <main class="main-area">
-      <header class="topbar">
-        <div class="breadcrumbs"><span>LABORATORIO</span><b>/</b><strong id="page-breadcrumb">VISIÓN GENERAL</strong></div>
-        <div class="topbar-right">
-          <span class="top-chip"><span class="live-dot"></span> MOTOR LOCAL</span>
-          <span class="top-seed" id="seed-chip">SEMILLA <b>20261104</b></span>
-          <button class="button button-primary button-small" data-action="run"><span>▷</span> Ejecutar</button>
+      <header class="topbar topbar-live">
+        <div class="topbar-left">
+          <div class="breadcrumbs"><span>OBSERVATORIO</span><b>/</b><strong id="page-breadcrumb">6 MUNDOS EN PARALELO</strong></div>
+          <div class="live-clock" id="live-clock" title="Tiempo transcurrido en los 6 mundos gemelos">
+            <span class="live-dot" id="clock-dot"></span>
+            <strong id="clock-label">AÑO 1 · T1</strong>
+            <small id="clock-status">PAUSADO</small>
+          </div>
+        </div>
+        <div class="topbar-controls">
+          <div class="transport-group" role="group" aria-label="Controles de tiempo">
+            <button class="button button-primary button-small" id="btn-play-toggle" data-action="toggle-play">▷ Iniciar</button>
+            <button class="button button-ghost button-small" data-action="step" title="Avanzar exactamente 1 trimestre">+1 Trim.</button>
+          </div>
+          <div class="speed-group" role="group" aria-label="Velocidad de simulación">
+            <button class="speed-btn" data-speed="1">1x</button>
+            <button class="speed-btn active" data-speed="4">4x</button>
+            <button class="speed-btn" data-speed="12">12x</button>
+            <button class="speed-btn" data-speed="50">50x</button>
+          </div>
+          <div class="shock-injector">
+            <select id="quick-shock-select" aria-label="Evento común de laboratorio">
+              <option value="energy">⚡ Shock energético</option>
+              <option value="financial">📉 Crisis financiera</option>
+              <option value="climate">🌵 Sequía extrema</option>
+              <option value="technology">🤖 Salto de IA</option>
+              <option value="pandemic">🏥 Pandemia</option>
+              <option value="institutional">📡 Fallo de info</option>
+            </select>
+            <button class="button button-ghost button-small" data-action="inject-shock" title="Aplicar evento histórico común a los 6 mundos">Inyectar</button>
+          </div>
+          <button class="icon-button" data-action="reset-worlds" title="Reiniciar los 6 mundos desde el año 1">↺</button>
         </div>
       </header>
+
       <section id="content" class="content-area" aria-live="polite"></section>
-      <footer class="page-footer"><span>ECONOMIC SYSTEMS LAB <b>·</b> SIMULACIÓN EXPERIMENTAL</span><span>Sin datos reales calibrados · <a href="#" data-page-link="model">Ver supuestos del modelo ↗</a></span></footer>
+
+      <footer class="page-footer">
+        <span>ECONOMIC SYSTEMS LAB <b>·</b> MOTOR TRIMESTRAL SFC-ABM v1.0</span>
+        <span>Contabilidad monetaria y física cerrada · <a href="#" data-page-link="model">Ver supuestos y arquitectura ↗</a></span>
+      </footer>
     </main>
   </div>
   <div id="toast-region" class="toast-region" aria-live="polite"></div>
