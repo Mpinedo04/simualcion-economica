@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101719">
+  <meta name="description" content="Laboratorio local para simular y comparar sistemas económicos bajo condiciones comunes.">
+  <title>Economic Systems Lab</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module">
+    import('/src/main.js').catch(error => {
+      console.error('No se pudo iniciar Economic Systems Lab:', error);
+      const content = document.getElementById('content');
+      const message = document.createElement('div');
+      message.className = 'notice warning';
+      message.setAttribute('role', 'alert');
+      message.textContent = 'No se pudo iniciar la interfaz. Error: ' + (error?.message || String(error));
+      content.replaceChildren(message);
+    });
+  </script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="brand" href="/" aria-label="Economic Systems Lab">
+        <span class="brand-mark"><i></i><i></i><i></i><i></i></span>
+        <span class="brand-copy"><strong>ECONOMIC</strong><small>SYSTEMS LAB</small></span>
+      </a>
+      <div class="workspace-label">LABORATORIO <span class="live-dot"></span></div>
+      <nav id="main-nav" class="nav-list" aria-label="Navegación principal">
+        <button class="nav-item active" data-page="overview"><span class="nav-icon">◫</span><span>Visión general</span></button>
+        <button class="nav-item" data-page="simulation"><span class="nav-icon">▷</span><span>Simulación</span></button>
+        <button class="nav-item" data-page="comparison"><span class="nav-icon">⇄</span><span>Comparador</span></button>
+        <div class="nav-caption">ECONOMÍA</div>
+        <button class="nav-item" data-page="systems"><span class="nav-icon">◈</span><span>Sistemas</span><span class="nav-count">06</span></button>
+        <button class="nav-item" data-page="resources"><span class="nav-icon">◌</span><span>Recursos y sectores</span></button>
+        <button class="nav-item" data-page="automation"><span class="nav-icon">⌘</span><span>Automatización</span></button>
+        <button class="nav-item" data-page="inequality"><span class="nav-icon">≋</span><span>Distribución</span></button>
+        <button class="nav-item" data-page="planner"><span class="nav-icon">⟡</span><span>Planificación IA</span></button>
+        <div class="nav-caption">INVESTIGACIÓN</div>
+        <button class="nav-item" data-page="experiments"><span class="nav-icon">⏣</span><span>Experimentos</span></button>
+        <button class="nav-item" data-page="model"><span class="nav-icon">⌑</span><span>Modelo y métodos</span></button>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="sidebar-note"><span class="note-symbol">◎</span><span><strong>Entorno compartido</strong><small>Mismos recursos y perturbaciones</small></span></div>
+        <div class="user-stamp"><div class="avatar">ES</div><div><strong>Economic Lab</strong><small>LOCAL · v0.2.0</small></div><span class="more">•••</span></div>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <header class="topbar">
+        <div class="breadcrumbs"><span>LABORATORIO</span><b>/</b><strong id="page-breadcrumb">VISIÓN GENERAL</strong></div>
+        <div class="topbar-right">
+          <span class="top-chip"><span class="live-dot"></span> MOTOR LOCAL</span>
+          <span class="top-seed" id="seed-chip">SEMILLA <b>20261104</b></span>
+          <button class="button button-primary button-small" data-action="run"><span>▷</span> Ejecutar</button>
+        </div>
+      </header>
+      <section id="content" class="content-area" aria-live="polite"></section>
+      <footer class="page-footer"><span>ECONOMIC SYSTEMS LAB <b>·</b> SIMULACIÓN EXPERIMENTAL</span><span>Sin datos reales calibrados · <a href="#" data-page-link="model">Ver supuestos del modelo ↗</a></span></footer>
+    </main>
+  </div>
+  <div id="toast-region" class="toast-region" aria-live="polite"></div>
+</body>
+</html>
